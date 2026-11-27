@@ -1,2 +1,22 @@
 # live-m3u
-live.m3u full edition (1133 entries) - standalone player subscription, do NOT import into Threadfin
+
+综合直播源 **完整版**：`live.m3u`，共 **1133 条**。
+
+这是 2026-11-05 搭建的原版，于 2026-11-27 从 my-epg 仓库的历史记录中原样恢复（去重之前的版本），被删掉的备份线路都在。
+
+## 订阅地址
+
+```
+https://raw.githubusercontent.com/shaoyesan7/live-m3u/main/live.m3u
+```
+
+文件头已绑定节目单（my-epg 的 epg.xml.gz），在播放器里当**独立订阅**直接添加即可。
+
+## 和 my-epg 里那份的区别
+
+- **本仓库这份**：完整版 1133 条，备份线路齐全，适合在播放器里直接订阅使用。
+- **my-epg 里的 live.m3u**：给 Threadfin 用的去重版 795 条——删掉了与辽宁电信源 tvg-id 撞车的条目，因为 Threadfin 会按 tvg-id 跨源合并，撞车条目会把电信台的播放地址覆盖掉（2026-11-25 踩过这个坑）。
+
+## ⚠️ 注意
+
+**不要把这份完整版注册进 Threadfin**，否则电信台地址被覆盖的问题会重演。这份只做独立订阅使用。
