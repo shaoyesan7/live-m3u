@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v9：央视排序改物理重排 unique 子序列+_pos槽位置换+循环后兜底
+# iptv-list 高清补丁 v10：央视排序移到 deduped.sort(key=sort_key) 之后物理重排
+# （v9 在 unique 循环内排，被 build_playlist 末尾 sort_key 全表排序覆盖，真机未生效）。
 # （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
 # v8：只排央视组内顺序为标准央视序（1综合2财经3综艺4国际4欧洲4美洲
 # 5体育5+6电影7军事8电视剧9纪录10科教11戏曲12社会与法13新闻14少儿15音乐16奥林匹克
@@ -31,6 +32,7 @@ MARK7 = "# HD-BACKUP-PATCH-V7"
 MARK8 = "# HD-BACKUP-PATCH-V8"
 MARK9 = "# HD-BACKUP-PATCH-V9"
 MARK9POST = "# HD-BACKUP-PATCH-V9-POST"
+MARK10 = "# HD-BACKUP-PATCH-V10"
 OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
         for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
             _gv = e.get(_gk)
@@ -259,6 +261,28 @@ POST_BLOCK = """    # HD-BACKUP-PATCH-V9-POST final CCTV reorder after unique lo
         pass
 """
 
+POST_SORT_BLOCK = """    # HD-BACKUP-PATCH-V10 final CCTV reorder AFTER deduped.sort(key=sort_key)
+    try:
+        _hd9_sort(deduped)
+    except Exception:
+        pass
+"""
+
+def _add_post_sort(out):
+    if MARK10 in out:
+        return out
+    lines = out.splitlines(True)
+    for i, ln in enumerate(lines):
+        if ln.strip() == "deduped.sort(key=sort_key)":
+            indent = ln[:len(ln) - len(ln.lstrip(" "))]
+            block = "".join((indent + l[4:]) if l.startswith("    ") else l
+                            for l in POST_SORT_BLOCK.splitlines(True))
+            lines.insert(i + 1, block)
+            print("py: v10 post-sort CCTV reorder inserted")
+            return "".join(lines)
+    print("py: deduped.sort anchor not found, abort (no change)")
+    sys.exit(1)
+
 def _add_post(out):
     if MARK9POST in out:
         return out
@@ -352,56 +376,68 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
+    if MARK10 in src:
+        print("py: v10 already patched, skip")
+        return
     if MARK9 in src:
-        print("py: v9 already patched, skip")
+        shutil.copy2(PY, PY + ".bak-hd10")
+        out = _add_post_sort(src)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd10", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v10 ok")
         return
     if MARK8 in src:
         anchor2 = '        kid = norm_name(e["tvg_id"])'
         if anchor2 not in src:
             print("py: anchor not found, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd9")
+        shutil.copy2(PY, PY + ".bak-hd10")
         if CCTV_BLOCK_V8 in src:
             out = src.replace(CCTV_BLOCK_V8, CCTV_BLOCK, 1)
         else:
             out = src.replace(anchor2, CCTV_BLOCK + anchor2, 1)
-        out = _add_post(out)
+        out = _add_post_sort(_add_post(out))
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd9", PY)
+            shutil.copy2(PY + ".bak-hd10", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v9 ok")
+        print("py: upgraded to v10 ok")
         return
     if MARK7 in src:
         anchor2 = '        kid = norm_name(e["tvg_id"])'
         if anchor2 not in src:
             print("py: anchor not found, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd9")
+        shutil.copy2(PY, PY + ".bak-hd10")
         out = src
         _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
         _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
         if _sat_old in out and "央视\" for _gk" not in out:
             out = out.replace(_sat_old, _sat_new, 1)
         out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
-        out = _add_post(out)
+        out = _add_post_sort(_add_post(out))
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd9", PY)
+            shutil.copy2(PY + ".bak-hd10", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v9 ok")
+        print("py: upgraded to v10 ok")
         return
     if MARK6 in src:
         if OLD_LOGO_BLOCK.strip() not in src:
             print("py: v6 logo block mismatch, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd9")
+        shutil.copy2(PY, PY + ".bak-hd10")
         out = src.replace(OLD_LOGO_BLOCK.strip(), LOGO_BLOCK.strip(), 1)
         _a2 = '        kid = norm_name(e["tvg_id"])'
         if _a2 not in out:
@@ -412,15 +448,15 @@ def patch_py():
         if _sat_old in out:
             out = out.replace(_sat_old, _sat_new, 1)
         out = out.replace(_a2, CCTV_BLOCK + _a2, 1)
-        out = _add_post(out)
+        out = _add_post_sort(_add_post(out))
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd9", PY)
+            shutil.copy2(PY + ".bak-hd10", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v9 ok")
+        print("py: upgraded to v10 ok")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -433,7 +469,7 @@ def patch_py():
     if MARK in src and MARK4 not in src and OLD_BYPASS not in src:
         print("py: old bypass not found, abort (no change)")
         sys.exit(1)
-    shutil.copy2(PY, PY + ".bak-hd6")
+    shutil.copy2(PY, PY + ".bak-hd10")
     out = src
     if MARK not in out:
         out = out.replace(anchor1, BACKUP_BLOCK, 1)
@@ -468,15 +504,15 @@ def patch_py():
             sys.exit(1)
     if MARK9 not in out:
         out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
-    out = _add_post(out)
+    out = _add_post_sort(_add_post(out))
     open(PY, "w", encoding="utf-8").write(out)
     try:
         py_compile.compile(PY, doraise=True)
     except Exception as ex:
-        shutil.copy2(PY + ".bak-hd6", PY)
+        shutil.copy2(PY + ".bak-hd10", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: upgraded to v9 ok")
+    print("py: upgraded to v10 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
