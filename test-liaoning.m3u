@@ -1,0 +1,5 @@
+#EXTM3U x-tvg-url="https://raw.githubusercontent.com/shaoyesan7/my-epg/main/epg.xml.gz"
+#EXTINF:-1 tvg-id="测试-801422" tvg-name="测试-801422" catchup="default" catchup-source="http://10.255.128.136/PLTV/88888888/224/3221226272/10000100000000060000000000801422_0.smil/index.m3u8?fmt=ts2hls&playseek={(b)yyyyMMddHHmmss}-{(e)yyyyMMddHHmmss}" group-title="测试",测试-801422
+http://10.255.128.136/PLTV/88888888/224/3221226272/10000100000000060000000000801422_0.smil/index.m3u8?fmt=ts2hls
+#EXTINF:-1 tvg-id="测试-801424" tvg-name="测试-801424" catchup="default" catchup-source="http://10.255.128.136/PLTV/88888888/224/3221226272/10000100000000060000000000801424_0.smil/index.m3u8?fmt=ts2hls&playseek={(b)yyyyMMddHHmmss}-{(e)yyyyMMddHHmmss}" group-title="测试",测试-801424
+http://10.255.128.136/PLTV/88888888/224/3221226272/10000100000000060000000000801424_0.smil/index.m3u8?fmt=ts2hls
