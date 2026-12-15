@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v6：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# iptv-list 高清补丁 v7：只补台标不动顺序分组（winner无logo→同台候选→fanmingming台标库按名映射）。
+# v6：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
 # v6：辽宁卫视（普通版，非4K）分组改辽宁地方并排组内第一；winner 台标为空时
 # 从同台候选线补台标（高清源辽宁卫视无 tvg-logo 是台标不全根因之一）。
 # v4：备用线挂存活 winner 名下，名字/分组/tvg-id 全抄存活 winner。
@@ -21,6 +22,7 @@ MARK = "# HD-BACKUP-PATCH"
 MARK4 = "# HD-BACKUP-PATCH-V4"
 MARK5 = "# HD-BACKUP-PATCH-V5"
 MARK6 = "# HD-BACKUP-PATCH-V6"
+MARK7 = "# HD-BACKUP-PATCH-V7"
 OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
         for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
             _gv = e.get(_gk)
@@ -31,11 +33,46 @@ OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to 
                 if _g2 != _gv:
                     e[_gk] = _g2
 """
-LOGO_BLOCK = """        # HD-BACKUP-PATCH-V6 fill winner logo from same-channel candidates
+OLD_LOGO_BLOCK =  """        # HD-BACKUP-PATCH-V6 fill winner logo from same-channel candidates
         _lks = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
         _logo = next((winner.get(_lk) for _lk in _lks if winner.get(_lk)), None)
         if not _logo:
             _logo = next((_x.get(_lk) for _x in es for _lk in _lks if _x.get(_lk)), None)
+        if _logo:
+            _lset = False
+            for _lk in _lks:
+                if _lk in winner:
+                    if not winner[_lk]:
+                        winner[_lk] = _logo
+                    _lset = True
+            if not _lset:
+                winner["tvg_logo"] = _logo
+"""
+LOGO_BLOCK = """        # HD-BACKUP-PATCH-V7 fill winner logo: candidates, then logo library by name
+        _lks = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        _logo = next((winner.get(_lk) for _lk in _lks if winner.get(_lk)), None)
+        if not _logo:
+            _logo = next((_x.get(_lk) for _x in es for _lk in _lks if _x.get(_lk)), None)
+        if not _logo:
+            import re as _re, urllib.parse as _up
+            _raw = ""
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel", "tvg_id", "tvg-id"):
+                _nv = winner.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    _raw = _nv.strip()
+                    break
+            _nm = _raw.lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+            _nm = _re.sub(r"[\\s\\-_]+", "", _nm)
+            _nm = _re.sub(r"(高清|标清|HD|hd)$", "", _nm)
+            _nm = {"辽宁影视剧": "辽宁影视", "辽宁教育青少": "辽宁青少",
+                   "辽宁教育": "辽宁青少", "辽宁卫视4K": "辽宁卫视"}.get(_nm, _nm)
+            _m = _re.match(r"(?i)CCTV(\\d+\\+?|4K|8K|3D)$", _nm)
+            if _m:
+                _nm = "CCTV" + _m.group(1).upper()
+            elif _nm.upper().startswith("CCTV"):
+                _nm = _nm[4:]
+            if _nm:
+                _logo = "https://live.fanmingming.cn/tv/" + _up.quote(_nm) + ".png"
         if _logo:
             _lset = False
             for _lk in _lks:
@@ -148,8 +185,23 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
+    if MARK7 in src:
+        print("py: v7 already patched, skip")
+        return
     if MARK6 in src:
-        print("py: v6 already patched, skip")
+        if OLD_LOGO_BLOCK.strip() not in src:
+            print("py: v6 logo block mismatch, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd7")
+        out = src.replace(OLD_LOGO_BLOCK.strip(), LOGO_BLOCK.strip(), 1)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd7", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v7 ok")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -183,7 +235,7 @@ def patch_py():
             else:
                 print("py: v4/v5 bypass text mismatch, abort (no change)")
                 sys.exit(1)
-        if "HD-BACKUP-PATCH-V6 fill winner logo" not in out:
+        if "HD-BACKUP-PATCH-V7 fill winner logo" not in out:
             if anchor1 not in out:
                 print("py: winner anchor not found, abort (no change)")
                 sys.exit(1)
@@ -202,7 +254,7 @@ def patch_py():
         shutil.copy2(PY + ".bak-hd6", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: upgraded to v6 ok")
+    print("py: upgraded to v7 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
