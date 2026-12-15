@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v7：只补台标不动顺序分组（winner无logo→同台候选→fanmingming台标库按名映射）。
+# iptv-list 高清补丁 v8：只排央视组内顺序为标准央视序（1综合2财经3综艺4国际4欧洲4美洲
+# 5体育5+6电影7军事8电视剧9纪录10科教11戏曲12社会与法13新闻14少儿15音乐16奥林匹克
+# 17农业农村4K8K及数字频道），其他组不动，台标保留，备用线紧跟winner。
+# v7：只补台标不动顺序分组（winner无logo→同台候选→fanmingming台标库按名映射）。
 # v6：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
 # v6：辽宁卫视（普通版，非4K）分组改辽宁地方并排组内第一；winner 台标为空时
 # 从同台候选线补台标（高清源辽宁卫视无 tvg-logo 是台标不全根因之一）。
@@ -23,6 +26,7 @@ MARK4 = "# HD-BACKUP-PATCH-V4"
 MARK5 = "# HD-BACKUP-PATCH-V5"
 MARK6 = "# HD-BACKUP-PATCH-V6"
 MARK7 = "# HD-BACKUP-PATCH-V7"
+MARK8 = "# HD-BACKUP-PATCH-V8"
 OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
         for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
             _gv = e.get(_gk)
@@ -123,6 +127,57 @@ GROUP_BLOCK = """        # HD-BACKUP-PATCH-V6 normalize groups; Liaoning satelli
                 unique[:] = [_x for _x in unique if _x not in _sat] + _sat
 """
 
+CCTV_BLOCK = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standard order
+        if _hd_grp(e) == "央视" and not e.get("_backup"):
+            import re as _re8
+            def _hd_rank8(_x):
+                _n = _re8.sub(r"[\\s\\-_]+", "", _hd_nm(_x))
+                _n = _re8.sub(r"(高清|标清|HD|hd)$", "", _n)
+                _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
+                          "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
+                          "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
+                          "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
+                          "文化精品": 34, "央视台球": 35, "书画": 36,
+                          "收藏天下": 37, "中学生": 38, "老故事": 39,
+                          "女性": 28, "地理": 29}
+                _mk = _re8.match(r"(?i)CCTV(4K|8K)$", _n)
+                if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
+                _m = _re8.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+                if _m:
+                    _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
+                    if _num == "4":
+                        if "欧洲" in _suf: return 4
+                        if "美洲" in _suf: return 5
+                        return 3
+                    if _num == "5" and _plus: return 7
+                    _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
+                             "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
+                             "13": 15, "14": 16, "15": 17, "16": 18, "17": 19}
+                    if _num in _base: return _base[_num]
+                    return 40
+                _tail = _re8.sub(r"(?i)^CCTV", "", _n)
+                _tail = _re8.sub(r"^央视", "", _tail)
+                for _k, _v in _named.items():
+                    if _tail == _k or _tail.startswith(_k): return _v
+                _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
+                          "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
+                          "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
+                          "戏曲": 13, "社会与法": 14, "新闻": 15, "少儿": 16,
+                          "音乐": 17, "奥林匹克": 18, "农业农村": 19}
+                for _k, _v in _alias.items():
+                    if _tail == _k or _tail.startswith(_k): return _v
+                return 40
+            _cctv = [_x for _x in unique if _hd_grp(_x) == "央视"]
+            for _x in _cctv + [e]:
+                _x.setdefault("_pos0", _x.get("_pos", 0))
+            _base8 = min(_x["_pos0"] for _x in _cctv + [e])
+            for _x in _cctv + [e]:
+                if _x.get("_backup"):
+                    _x["_pos"] = _base8 + _hd_rank8(_x) * 0.01 + 0.001
+                else:
+                    _x["_pos"] = _base8 + _hd_rank8(_x) * 0.01 + min(_x["_pos0"] - _base8, 900) * 0.000001
+"""
+
 OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
               '            unique.append(e)\n'
               '            continue\n')
@@ -159,6 +214,8 @@ NEW_BYPASS = """        if e.get("_backup"):  # HD-BACKUP-PATCH-V4 attach to sur
                         break
                 if _snm == "辽宁卫视":
                     e["_pos"] = _surv.get("_pos", 0) + 0.01
+                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):
+                    e["_pos"] = _surv.get("_pos", 0) + 0.001
                 unique.append(e)
             continue
 """
@@ -185,23 +242,53 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
+    if MARK8 in src:
+        print("py: v8 already patched, skip")
+        return
     if MARK7 in src:
-        print("py: v7 already patched, skip")
+        anchor2 = '        kid = norm_name(e["tvg_id"])'
+        if anchor2 not in src:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd8")
+        out = src
+        _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
+        _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
+        if _sat_old in out and "央视\" for _gk" not in out:
+            out = out.replace(_sat_old, _sat_new, 1)
+        out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd8", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v8 ok")
         return
     if MARK6 in src:
         if OLD_LOGO_BLOCK.strip() not in src:
             print("py: v6 logo block mismatch, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd7")
+        shutil.copy2(PY, PY + ".bak-hd8")
         out = src.replace(OLD_LOGO_BLOCK.strip(), LOGO_BLOCK.strip(), 1)
+        _a2 = '        kid = norm_name(e["tvg_id"])'
+        if _a2 not in out:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
+        _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
+        if _sat_old in out:
+            out = out.replace(_sat_old, _sat_new, 1)
+        out = out.replace(_a2, CCTV_BLOCK + _a2, 1)
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd7", PY)
+            shutil.copy2(PY + ".bak-hd8", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v7 ok")
+        print("py: upgraded to v8 ok")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -247,6 +334,8 @@ def patch_py():
         else:
             print("py: v5 group block mismatch, abort (no change)")
             sys.exit(1)
+    if MARK8 not in out:
+        out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
     open(PY, "w", encoding="utf-8").write(out)
     try:
         py_compile.compile(PY, doraise=True)
@@ -254,7 +343,7 @@ def patch_py():
         shutil.copy2(PY + ".bak-hd6", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: upgraded to v7 ok")
+    print("py: upgraded to v8 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
