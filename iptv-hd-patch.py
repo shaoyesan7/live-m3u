@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# iptv-list 高清补丁 v4：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# v4 根因修复：tvg-id 去重删掉的 winner，其备用线旧版绕过检查存活，
+# 把被删 winner 的分组（如央视）与存活 winner 分组（央视频道）并存成双分组。
+# v4：备用线必须挂到存活 winner 名下，名字/分组/tvg-id 全抄存活 winner，
+# 只保留备用线自己的 url/catchup；找不到存活 winner 就丢弃备用线。
 # 幂等：重复运行不重复打。自动备份 .bak-hd，语法检查失败自动回滚。
 import json, py_compile, shutil, sys, os
 
@@ -10,6 +14,38 @@ CFG = os.path.join(BASE, "config.json")
 HD_URL = "https://cdn.jsdelivr.net/gh/shaoyesan7/live-m3u@1342244422d29f6b5e62ff1efe4ab32dd26e2ed9/liaoning-telecom-hd.m3u"
 URL_KEYS = ("url", "address", "link", "stream", "href", "src", "playlist", "m3u")
 MARK = "# HD-BACKUP-PATCH"
+
+MARK4 = "# HD-BACKUP-PATCH-V4"
+OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
+              '            unique.append(e)\n'
+              '            continue\n')
+NEW_BYPASS = """        if e.get("_backup"):  # HD-BACKUP-PATCH-V4 attach to surviving winner
+            _kid = norm_name(e["tvg_id"])
+            _surv = None
+            for _x in reversed(unique):
+                if _x.get("_backup"):
+                    continue
+                if _x.get("tvg_id") == e.get("tvg_id") or norm_name(_x.get("tvg_id", "")) == _kid:
+                    _surv = _x
+                    break
+            if _surv is not None:
+                _keep = {k: e[k] for k in ("url", "address", "link", "stream",
+                          "catchup", "catchup_source", "catchup-source",
+                          "_backup", "_pos", "_winner_url") if k in e}
+                _wu = _keep.pop("_winner_url", None)
+                _uk2 = next((k for k in ("url", "address", "link", "stream") if _keep.get(k)), "url")
+                if _wu and _wu != _surv.get(_uk2) and all(_x.get(_uk2) != _wu for _x in unique):
+                    _hd = dict(_surv)
+                    _hd[_uk2] = _wu
+                    _hd["_backup"] = True
+                    _hd["_pos"] = _surv.get("_pos", 0) + 0.25
+                    unique.append(_hd)
+                e.clear()
+                e.update(_surv)
+                e.update(_keep)
+                unique.append(e)
+            continue
+"""
 
 BACKUP_BLOCK = '''        deduped.append(winner)
         # HD-BACKUP-PATCH: keep runner-up line (old SD) right after winner (HD first)
@@ -26,14 +62,34 @@ BACKUP_BLOCK = '''        deduped.append(winner)
                 if _cands[0].get(_k):
                     _bak[_k] = _cands[0][_k]
             _bak["_backup"] = True
+            _bak["_winner_url"] = winner.get(_uk)
             _bak["_pos"] = winner.get("_pos", 0) + 0.5
             deduped.append(_bak)
 '''
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
+    if MARK4 in src:
+        print("py: v4 already patched, skip")
+        return
     if MARK in src:
-        print("py: already patched, skip")
+        # v1/v2 已打：只换备用线绕过去重段为 v4 挂存活 winner 逻辑
+        if OLD_BYPASS not in src:
+            print("py: old bypass not found, abort (no change)")
+            sys.exit(1)
+        if not os.path.exists(PY + ".bak-hd4"):
+            shutil.copy2(PY, PY + ".bak-hd4")
+        out = src.replace(OLD_BYPASS, NEW_BYPASS, 1)
+        out = out.replace('            _bak["_backup"] = True\n',
+                          '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd4", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v4 ok")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -43,9 +99,7 @@ def patch_py():
     if not os.path.exists(PY + ".bak-hd"):
         shutil.copy2(PY, PY + ".bak-hd")
     out = src.replace(anchor1, BACKUP_BLOCK, 1)
-    bypass = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
-              '            unique.append(e)\n'
-              '            continue\n')
+    bypass = NEW_BYPASS
     out = out.replace(anchor2, bypass + anchor2, 1)
     open(PY, "w", encoding="utf-8").write(out)
     try:
