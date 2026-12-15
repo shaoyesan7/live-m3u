@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v4：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
-# v4 根因修复：tvg-id 去重删掉的 winner，其备用线旧版绕过检查存活，
-# 把被删 winner 的分组（如央视）与存活 winner 分组（央视频道）并存成双分组。
-# v4：备用线必须挂到存活 winner 名下，名字/分组/tvg-id 全抄存活 winner，
-# 只保留备用线自己的 url/catchup；找不到存活 winner 就丢弃备用线。
-# 幂等：重复运行不重复打。自动备份 .bak-hd，语法检查失败自动回滚。
+# iptv-list 高清补丁 v5：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# v4：备用线挂存活 winner 名下，名字/分组/tvg-id 全抄存活 winner。
+# v5 根因修复：真机 v4 后央视24+央视频道32 双分组仍在——同台不同 tvg-id
+# （如 CCTV1 / CCTV-1）时两组 winner 都存活，v4 挂靠逻辑管不到。
+# v5：输出前同台归一分组映射回原框架分组（央视频道→央视、卫视频道→卫视、
+# 咪咕体育/直播→咪咕体育、辽宁频道→辽宁地方），备用线随存活组。
+# 幂等：重复运行不重复打。自动备份，语法检查失败自动回滚。
 import json, py_compile, shutil, sys, os
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "/mnt/sda4/iptv-list"
@@ -16,6 +17,17 @@ URL_KEYS = ("url", "address", "link", "stream", "href", "src", "playlist", "m3u"
 MARK = "# HD-BACKUP-PATCH"
 
 MARK4 = "# HD-BACKUP-PATCH-V4"
+MARK5 = "# HD-BACKUP-PATCH-V5"
+GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
+        for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
+            _gv = e.get(_gk)
+            if isinstance(_gv, str) and _gv:
+                _g2 = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                _g2 = {"央视频道": "央视", "卫视频道": "卫视",
+                       "咪咕体育/直播": "咪咕体育", "辽宁频道": "辽宁地方"}.get(_g2, _g2)
+                if _g2 != _gv:
+                    e[_gk] = _g2
+"""
 OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
               '            unique.append(e)\n'
               '            continue\n')
@@ -69,46 +81,39 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
-    if MARK4 in src:
-        print("py: v4 already patched, skip")
-        return
-    if MARK in src:
-        # v1/v2 已打：只换备用线绕过去重段为 v4 挂存活 winner 逻辑
-        if OLD_BYPASS not in src:
-            print("py: old bypass not found, abort (no change)")
-            sys.exit(1)
-        if not os.path.exists(PY + ".bak-hd4"):
-            shutil.copy2(PY, PY + ".bak-hd4")
-        out = src.replace(OLD_BYPASS, NEW_BYPASS, 1)
-        out = out.replace('            _bak["_backup"] = True\n',
-                          '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
-        open(PY, "w", encoding="utf-8").write(out)
-        try:
-            py_compile.compile(PY, doraise=True)
-        except Exception as ex:
-            shutil.copy2(PY + ".bak-hd4", PY)
-            print("py: syntax check failed, rolled back:", ex)
-            sys.exit(1)
-        print("py: upgraded to v4 ok")
+    if MARK5 in src:
+        print("py: v5 already patched, skip")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
-    if anchor1 not in src or anchor2 not in src:
+    if anchor2 not in src:
         print("py: anchor not found, abort (no change)")
         sys.exit(1)
-    if not os.path.exists(PY + ".bak-hd"):
-        shutil.copy2(PY, PY + ".bak-hd")
-    out = src.replace(anchor1, BACKUP_BLOCK, 1)
-    bypass = NEW_BYPASS
-    out = out.replace(anchor2, bypass + anchor2, 1)
+    if MARK not in src and anchor1 not in src:
+        print("py: anchor not found, abort (no change)")
+        sys.exit(1)
+    if MARK in src and MARK4 not in src and OLD_BYPASS not in src:
+        print("py: old bypass not found, abort (no change)")
+        sys.exit(1)
+    if not os.path.exists(PY + ".bak-hd5"):
+        shutil.copy2(PY, PY + ".bak-hd5")
+    out = src
+    if MARK not in out:
+        out = out.replace(anchor1, BACKUP_BLOCK, 1)
+        out = out.replace(anchor2, NEW_BYPASS + anchor2, 1)
+    elif MARK4 not in out:
+        out = out.replace(OLD_BYPASS, NEW_BYPASS, 1)
+        out = out.replace('            _bak["_backup"] = True\n',
+                          '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
+    out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
     open(PY, "w", encoding="utf-8").write(out)
     try:
         py_compile.compile(PY, doraise=True)
     except Exception as ex:
-        shutil.copy2(PY + ".bak-hd", PY)
+        shutil.copy2(PY + ".bak-hd5", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: patched ok")
+    print("py: upgraded to v5 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
