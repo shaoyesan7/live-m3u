@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v8：只排央视组内顺序为标准央视序（1综合2财经3综艺4国际4欧洲4美洲
+# iptv-list 高清补丁 v9：央视排序改物理重排 unique 子序列+_pos槽位置换+循环后兜底
+# （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
+# v8：只排央视组内顺序为标准央视序（1综合2财经3综艺4国际4欧洲4美洲
 # 5体育5+6电影7军事8电视剧9纪录10科教11戏曲12社会与法13新闻14少儿15音乐16奥林匹克
 # 17农业农村4K8K及数字频道），其他组不动，台标保留，备用线紧跟winner。
 # v7：只补台标不动顺序分组（winner无logo→同台候选→fanmingming台标库按名映射）。
@@ -27,6 +29,8 @@ MARK5 = "# HD-BACKUP-PATCH-V5"
 MARK6 = "# HD-BACKUP-PATCH-V6"
 MARK7 = "# HD-BACKUP-PATCH-V7"
 MARK8 = "# HD-BACKUP-PATCH-V8"
+MARK9 = "# HD-BACKUP-PATCH-V9"
+MARK9POST = "# HD-BACKUP-PATCH-V9-POST"
 OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
         for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
             _gv = e.get(_gk)
@@ -127,7 +131,7 @@ GROUP_BLOCK = """        # HD-BACKUP-PATCH-V6 normalize groups; Liaoning satelli
                 unique[:] = [_x for _x in unique if _x not in _sat] + _sat
 """
 
-CCTV_BLOCK = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standard order
+CCTV_BLOCK_V8 = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standard order
         if _hd_grp(e) == "央视" and not e.get("_backup"):
             import re as _re8
             def _hd_rank8(_x):
@@ -177,6 +181,112 @@ CCTV_BLOCK = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standard 
                 else:
                     _x["_pos"] = _base8 + _hd_rank8(_x) * 0.01 + min(_x["_pos0"] - _base8, 900) * 0.000001
 """
+
+CCTV_BLOCK = """        # HD-BACKUP-PATCH-V9 physically reorder CCTV subsequence in unique + permute _pos slots
+        def _hd9_grp(_x):
+            for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
+                _gv = _x.get(_gk)
+                if isinstance(_gv, str) and _gv.strip():
+                    _g = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                    return {"央视频道": "央视"}.get(_g, _g)
+            return ""
+        def _hd9_rank1(_n):
+            import re as _re9
+            _n = _re9.sub(r"[\\s\\-_]+", "", str(_n))
+            _n = _re9.sub(r"(高清|标清|HD|hd)$", "", _n)
+            _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
+                      "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
+                      "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
+                      "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
+                      "文化精品": 34, "央视台球": 35, "书画": 36,
+                      "收藏天下": 37, "中学生": 38, "老故事": 39}
+            _mk = _re9.match(r"(?i)CCTV(4K|8K)$", _n)
+            if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
+            _m = _re9.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+            if _m:
+                _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
+                if _num == "4":
+                    if "欧洲" in _suf: return 4
+                    if "美洲" in _suf: return 5
+                    return 3
+                if _num == "5" and _plus: return 7
+                _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
+                         "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
+                         "13": 15, "14": 16, "15": 17, "16": 18, "17": 19}
+                if _num in _base: return _base[_num]
+                return 40
+            _tail = _re9.sub(r"(?i)^CCTV", "", _n)
+            _tail = _re9.sub(r"^央视", "", _tail)
+            for _k, _v in _named.items():
+                if _tail == _k or _tail.startswith(_k): return _v
+            _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
+                      "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
+                      "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
+                      "戏曲": 13, "社会与法": 14, "新闻": 15, "少儿": 16,
+                      "音乐": 17, "奥林匹克": 18, "农业农村": 19}
+            for _k, _v in _alias.items():
+                if _tail == _k or _tail.startswith(_k): return _v
+            return 40
+        def _hd9_rank(_x):
+            _best = 40
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel", "tvg_id", "tvg-id"):
+                _nv = _x.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    _r = _hd9_rank1(_nv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip())
+                    if _r < _best: _best = _r
+            return _best
+        def _hd9_sort(_lst, _extra=None):
+            _slots = [_i for _i, _x in enumerate(_lst) if _hd9_grp(_x) == "央视"]
+            if _slots:
+                _ents = [_lst[_i] for _i in _slots]
+                _order = sorted(range(len(_ents)), key=lambda _j: (_hd9_rank(_ents[_j]), 1 if _ents[_j].get("_backup") else 0, _j))
+                for _i, _j in zip(_slots, _order):
+                    _lst[_i] = _ents[_j]
+            _all = [_x for _x in _lst if _hd9_grp(_x) == "央视"]
+            if _extra is not None and _hd9_grp(_extra) == "央视" and all(_extra is not _x for _x in _all):
+                _all = _all + [_extra]
+            if len(_all) > 1 and all(isinstance(_x.get("_pos"), (int, float)) for _x in _all):
+                _poss = sorted(_x["_pos"] for _x in _all)
+                _byrank = sorted(_all, key=lambda _x: (_hd9_rank(_x), 1 if _x.get("_backup") else 0))
+                for _x, _p in zip(_byrank, _poss):
+                    _x["_pos"] = _p
+        _hd9_sort(unique, e)
+"""
+POST_BLOCK = """    # HD-BACKUP-PATCH-V9-POST final CCTV reorder after unique loop
+    try:
+        _hd9_sort(unique)
+    except Exception:
+        pass
+"""
+
+def _add_post(out):
+    if MARK9POST in out:
+        return out
+    lines = out.splitlines(True)
+    anchor = '        kid = norm_name(e["tvg_id"])'
+    idx = None
+    for i, ln in enumerate(lines):
+        if ln.rstrip("\n") == anchor:
+            idx = i
+            break
+    if idx is None:
+        print("py: post-loop anchor not found, in-loop reorder only")
+        return out
+    for j in range(idx + 1, len(lines)):
+        ln = lines[j]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        indent = len(ln) - len(ln.lstrip(" "))
+        if indent <= 4:
+            if ln.strip().startswith(("else:", "except", "finally:")):
+                print("py: post-loop anchor unsafe, in-loop reorder only")
+                return out
+            lines.insert(j, POST_BLOCK)
+            print("py: post-loop CCTV reorder inserted")
+            return "".join(lines)
+    print("py: post-loop anchor not found, in-loop reorder only")
+    return out
+
 
 OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
               '            unique.append(e)\n'
@@ -242,35 +352,56 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
+    if MARK9 in src:
+        print("py: v9 already patched, skip")
+        return
     if MARK8 in src:
-        print("py: v8 already patched, skip")
+        anchor2 = '        kid = norm_name(e["tvg_id"])'
+        if anchor2 not in src:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd9")
+        if CCTV_BLOCK_V8 in src:
+            out = src.replace(CCTV_BLOCK_V8, CCTV_BLOCK, 1)
+        else:
+            out = src.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+        out = _add_post(out)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd9", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v9 ok")
         return
     if MARK7 in src:
         anchor2 = '        kid = norm_name(e["tvg_id"])'
         if anchor2 not in src:
             print("py: anchor not found, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd8")
+        shutil.copy2(PY, PY + ".bak-hd9")
         out = src
         _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
         _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
         if _sat_old in out and "央视\" for _gk" not in out:
             out = out.replace(_sat_old, _sat_new, 1)
         out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+        out = _add_post(out)
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd8", PY)
+            shutil.copy2(PY + ".bak-hd9", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v8 ok")
+        print("py: upgraded to v9 ok")
         return
     if MARK6 in src:
         if OLD_LOGO_BLOCK.strip() not in src:
             print("py: v6 logo block mismatch, abort (no change)")
             sys.exit(1)
-        shutil.copy2(PY, PY + ".bak-hd8")
+        shutil.copy2(PY, PY + ".bak-hd9")
         out = src.replace(OLD_LOGO_BLOCK.strip(), LOGO_BLOCK.strip(), 1)
         _a2 = '        kid = norm_name(e["tvg_id"])'
         if _a2 not in out:
@@ -281,14 +412,15 @@ def patch_py():
         if _sat_old in out:
             out = out.replace(_sat_old, _sat_new, 1)
         out = out.replace(_a2, CCTV_BLOCK + _a2, 1)
+        out = _add_post(out)
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd8", PY)
+            shutil.copy2(PY + ".bak-hd9", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v8 ok")
+        print("py: upgraded to v9 ok")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -334,8 +466,9 @@ def patch_py():
         else:
             print("py: v5 group block mismatch, abort (no change)")
             sys.exit(1)
-    if MARK8 not in out:
+    if MARK9 not in out:
         out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+    out = _add_post(out)
     open(PY, "w", encoding="utf-8").write(out)
     try:
         py_compile.compile(PY, doraise=True)
@@ -343,7 +476,7 @@ def patch_py():
         shutil.copy2(PY + ".bak-hd6", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: upgraded to v8 ok")
+    print("py: upgraded to v9 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
