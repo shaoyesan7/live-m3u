@@ -6,7 +6,9 @@ import json, py_compile, shutil, sys, os
 BASE = sys.argv[1] if len(sys.argv) > 1 else "/mnt/sda4/iptv-list"
 PY = os.path.join(BASE, "iptv_list.py")
 CFG = os.path.join(BASE, "config.json")
-HD_URL = "https://cdn.jsdelivr.net/gh/shaoyesan7/live-m3u@main/liaoning-telecom-hd.m3u"
+# v2: 固定提交号地址，绕开 jsDelivr 分支缓存（旧缓存曾给出 118 条旧表）
+HD_URL = "https://cdn.jsdelivr.net/gh/shaoyesan7/live-m3u@1342244422d29f6b5e62ff1efe4ab32dd26e2ed9/liaoning-telecom-hd.m3u"
+URL_KEYS = ("url", "address", "link", "stream", "href", "src", "playlist", "m3u")
 MARK = "# HD-BACKUP-PATCH"
 
 BACKUP_BLOCK = '''        deduped.append(winner)
@@ -67,25 +69,39 @@ def patch_cfg():
     if sources is None:
         print("cfg: sources list not found, keys:", list(cfg)[:20] if isinstance(cfg, dict) else type(cfg))
         sys.exit(1)
-    def url_of(s):
-        return s.get("url", "") if isinstance(s, dict) else str(s)
-    if any("liaoning-telecom-hd" in url_of(s) for s in sources):
-        print("cfg: hd source already present, skip")
-        return
-    if not os.path.exists(CFG + ".bak-hd"):
-        shutil.copy2(CFG, CFG + ".bak-hd")
-    sample = sources[0] if sources else {}
-    if isinstance(sample, dict):
-        entry = dict(sample)
-        entry["url"] = HD_URL
-        if "name" in entry:
-            entry["name"] = "liaoning-telecom-hd"
-        # 高清源若带 telecom 标记字段则保留样本值，确保电信优先
+    def urls_of(s):
+        if isinstance(s, dict):
+            return [str(s[k]) for k in URL_KEYS if s.get(k)]
+        return [str(s)]
+    def fix_entry(entry):
+        # v2 根因修复：样本若用 address/link 等字段存地址，v1 只写 url，
+        # 脚本仍读旧字段拉到旧电信源（118 条）。所有地址字段统一改高清地址。
+        if isinstance(entry, dict):
+            for k in URL_KEYS:
+                if k in entry:
+                    entry[k] = HD_URL
+            entry["url"] = HD_URL
+            if "name" in entry:
+                entry["name"] = "liaoning-telecom-hd"
+            return entry
+        return HD_URL
+    existing = [s for s in sources if any("liaoning-telecom-hd" in u for u in urls_of(s))
+                or (isinstance(s, dict) and s.get("name") == "liaoning-telecom-hd")]
+    if not os.path.exists(CFG + ".bak-hd2"):
+        shutil.copy2(CFG, CFG + ".bak-hd2")
+    if existing:
+        entry = fix_entry(existing[0])
+        sources.remove(existing[0])
+        sources.insert(0, entry)
+        print("cfg: hd source repaired and moved first, total sources:", len(sources))
     else:
-        entry = HD_URL
-    sources.insert(0, entry)
+        sample = sources[0] if sources else {}
+        entry = fix_entry(dict(sample)) if isinstance(sample, dict) else HD_URL
+        sources.insert(0, entry)
+        print("cfg: hd source inserted first, total sources:", len(sources))
+    if isinstance(entry, dict):
+        print("cfg: hd entry keys:", sorted(entry.keys()))
     json.dump(cfg, open(CFG, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    print("cfg: hd source inserted first, total sources:", len(sources))
 
 if __name__ == "__main__":
     patch_py()
