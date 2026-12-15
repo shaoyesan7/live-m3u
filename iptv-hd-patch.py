@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# iptv-list 高清补丁 v5：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# iptv-list 高清补丁 v6：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# v6：辽宁卫视（普通版，非4K）分组改辽宁地方并排组内第一；winner 台标为空时
+# 从同台候选线补台标（高清源辽宁卫视无 tvg-logo 是台标不全根因之一）。
 # v4：备用线挂存活 winner 名下，名字/分组/tvg-id 全抄存活 winner。
 # v5 根因修复：真机 v4 后央视24+央视频道32 双分组仍在——同台不同 tvg-id
 # （如 CCTV1 / CCTV-1）时两组 winner 都存活，v4 挂靠逻辑管不到。
@@ -18,7 +20,8 @@ MARK = "# HD-BACKUP-PATCH"
 
 MARK4 = "# HD-BACKUP-PATCH-V4"
 MARK5 = "# HD-BACKUP-PATCH-V5"
-GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
+MARK6 = "# HD-BACKUP-PATCH-V6"
+OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
         for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
             _gv = e.get(_gk)
             if isinstance(_gv, str) and _gv:
@@ -28,6 +31,61 @@ GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to cano
                 if _g2 != _gv:
                     e[_gk] = _g2
 """
+LOGO_BLOCK = """        # HD-BACKUP-PATCH-V6 fill winner logo from same-channel candidates
+        _lks = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        _logo = next((winner.get(_lk) for _lk in _lks if winner.get(_lk)), None)
+        if not _logo:
+            _logo = next((_x.get(_lk) for _x in es for _lk in _lks if _x.get(_lk)), None)
+        if _logo:
+            _lset = False
+            for _lk in _lks:
+                if _lk in winner:
+                    if not winner[_lk]:
+                        winner[_lk] = _logo
+                    _lset = True
+            if not _lset:
+                winner["tvg_logo"] = _logo
+"""
+GROUP_BLOCK = """        # HD-BACKUP-PATCH-V6 normalize groups; Liaoning satellite -> local group, first
+        _gkeys = ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")
+        for _gk in _gkeys:
+            _gv = e.get(_gk)
+            if isinstance(_gv, str) and _gv:
+                _g2 = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                _g2 = {"央视频道": "央视", "卫视频道": "卫视",
+                       "咪咕体育/直播": "咪咕体育", "辽宁频道": "辽宁地方"}.get(_g2, _g2)
+                if _g2 != _gv:
+                    e[_gk] = _g2
+        def _hd_nm(_x):
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel"):
+                _nv = _x.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    return _nv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+            return ""
+        def _hd_grp(_x):
+            for _gk in _gkeys:
+                if isinstance(_x.get(_gk), str) and _x[_gk]:
+                    return _x[_gk]
+            return ""
+        if _hd_nm(e) == "辽宁卫视":
+            _gset = False
+            for _gk in _gkeys:
+                if _gk in e:
+                    e[_gk] = "辽宁地方"
+                    _gset = True
+            if not _gset:
+                e["group"] = "辽宁地方"
+            _lp = [_x.get("_pos", 0) for _x in unique if _hd_grp(_x) == "辽宁地方"]
+            if _lp:
+                e["_pos"] = min(_lp) - 0.1
+        elif _hd_grp(e) == "辽宁地方" and not any(_hd_grp(_x) == "辽宁地方" and _hd_nm(_x) != "辽宁卫视" for _x in unique):
+            _sat = [_x for _x in unique if _hd_nm(_x) == "辽宁卫视"]
+            for _x in _sat:
+                _x["_pos"] = e.get("_pos", 0) - (0.09 if _x.get("_backup") else 0.1)
+            if _sat:
+                unique[:] = [_x for _x in unique if _x not in _sat] + _sat
+"""
+
 OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
               '            unique.append(e)\n'
               '            continue\n')
@@ -50,17 +108,26 @@ NEW_BYPASS = """        if e.get("_backup"):  # HD-BACKUP-PATCH-V4 attach to sur
                     _hd = dict(_surv)
                     _hd[_uk2] = _wu
                     _hd["_backup"] = True
-                    _hd["_pos"] = _surv.get("_pos", 0) + 0.25
+                    _hd["_pos"] = _surv.get("_pos", 0) + 0.005
                     unique.append(_hd)
                 e.clear()
                 e.update(_surv)
                 e.update(_keep)
+                # HD-BACKUP-PATCH-V6 satellite backup right after winner (group-first)
+                _snm = ""
+                for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel"):
+                    _nv = _surv.get(_nk)
+                    if isinstance(_nv, str) and _nv.strip():
+                        _snm = _nv.strip().lstrip("\u2618\ufe0f\U0001f4fa\u2b50\U0001f525\u2728 ").strip()
+                        break
+                if _snm == "辽宁卫视":
+                    e["_pos"] = _surv.get("_pos", 0) + 0.01
                 unique.append(e)
             continue
 """
 
 BACKUP_BLOCK = '''        deduped.append(winner)
-        # HD-BACKUP-PATCH: keep runner-up line (old SD) right after winner (HD first)
+''' + LOGO_BLOCK + '''        # HD-BACKUP-PATCH: keep runner-up line (old SD) right after winner (HD first)
         _uk = next((k for k in ("url", "address", "link", "stream") if winner.get(k)), "url")
         _cands = sorted(
             [x for x in es if x.get(_uk) and x.get(_uk) != winner.get(_uk)],
@@ -81,8 +148,8 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 
 def patch_py():
     src = open(PY, encoding="utf-8").read()
-    if MARK5 in src:
-        print("py: v5 already patched, skip")
+    if MARK6 in src:
+        print("py: v6 already patched, skip")
         return
     anchor1 = "        deduped.append(winner)\n"
     anchor2 = '        kid = norm_name(e["tvg_id"])'
@@ -95,25 +162,47 @@ def patch_py():
     if MARK in src and MARK4 not in src and OLD_BYPASS not in src:
         print("py: old bypass not found, abort (no change)")
         sys.exit(1)
-    if not os.path.exists(PY + ".bak-hd5"):
-        shutil.copy2(PY, PY + ".bak-hd5")
+    shutil.copy2(PY, PY + ".bak-hd6")
     out = src
     if MARK not in out:
         out = out.replace(anchor1, BACKUP_BLOCK, 1)
         out = out.replace(anchor2, NEW_BYPASS + anchor2, 1)
-    elif MARK4 not in out:
-        out = out.replace(OLD_BYPASS, NEW_BYPASS, 1)
-        out = out.replace('            _bak["_backup"] = True\n',
-                          '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
-    out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
+        out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
+    else:
+        if MARK4 not in out:
+            out = out.replace(OLD_BYPASS, NEW_BYPASS, 1)
+            out = out.replace('            _bak["_backup"] = True\n',
+                              '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
+        elif "# HD-BACKUP-PATCH-V6 satellite backup" not in out:
+            # v4/v5 bypass -> v6 bypass (exact old text, built from current NEW_BYPASS minus v6 bits)
+            _old_bypass = NEW_BYPASS.replace(" + 0.005\n", " + 0.25\n")
+            _v6bit = _old_bypass[_old_bypass.index("                # HD-BACKUP-PATCH-V6 satellite backup"):_old_bypass.index("                unique.append(e)")]
+            _old_bypass = _old_bypass.replace(_v6bit, "")
+            if _old_bypass in out:
+                out = out.replace(_old_bypass, NEW_BYPASS, 1)
+            else:
+                print("py: v4/v5 bypass text mismatch, abort (no change)")
+                sys.exit(1)
+        if "HD-BACKUP-PATCH-V6 fill winner logo" not in out:
+            if anchor1 not in out:
+                print("py: winner anchor not found, abort (no change)")
+                sys.exit(1)
+            out = out.replace(anchor1, anchor1 + LOGO_BLOCK, 1)
+        if OLD_GROUP_BLOCK in out:
+            out = out.replace(OLD_GROUP_BLOCK, GROUP_BLOCK, 1)
+        elif MARK5 not in out:
+            out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
+        else:
+            print("py: v5 group block mismatch, abort (no change)")
+            sys.exit(1)
     open(PY, "w", encoding="utf-8").write(out)
     try:
         py_compile.compile(PY, doraise=True)
     except Exception as ex:
-        shutil.copy2(PY + ".bak-hd5", PY)
+        shutil.copy2(PY + ".bak-hd6", PY)
         print("py: syntax check failed, rolled back:", ex)
         sys.exit(1)
-    print("py: upgraded to v5 ok")
+    print("py: upgraded to v6 ok")
 
 def patch_cfg():
     cfg = json.load(open(CFG, encoding="utf-8"))
