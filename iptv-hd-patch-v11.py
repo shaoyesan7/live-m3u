@@ -337,6 +337,27 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
             return ""
         def _norm11(_s):
             return _re11.sub(r"[\\s\\-_()（）]+", "", str(_s)).upper()
+        # HW11-LOGO-20261217 台标映射（2026-12-17 实查 HEAD 200；
+        # 营口公共/阜新教育/沈阳·营口新闻综合/阜新综合各库无图，用同类台兜底）
+        _HW11_LOGOS = {'丹东生活': 'https://www.xn--rgv465a.top/tvlogo/丹东生活.png', '营口公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '阜新教育': 'https://www.xn--rgv465a.top/tvlogo/辽宁教育青少.png', '辽宁(之声)综合广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁之声.png', '辽宁交通广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁交通广播.png', '睛彩竞技': 'https://live.fanmingming.cn/tv/睛彩竞技.png', '睛彩青少': 'https://live.fanmingming.cn/tv/睛彩青少.png', '睛彩篮球': 'https://live.fanmingming.cn/tv/睛彩篮球.png', '国学频道': 'https://www.xn--rgv465a.top/tvlogo/国学频道.png', '证券服务': 'https://live.fanmingming.cn/tv/证券服务.png', '百姓健康': 'https://live.fanmingming.cn/tv/百姓健康.png', 'CETV4': 'https://live.fanmingming.cn/tv/CETV4.png', '嘉佳卡通': 'https://live.fanmingming.cn/tv/嘉佳卡通.png', '聚鲨环球精选': 'https://live.fanmingming.cn/tv/聚鲨环球精选.png', '优购物': 'https://live.fanmingming.cn/tv/优购物.png', 'CCTV-4K超高清': 'https://live.fanmingming.cn/tv/CCTV4K.png', 'CCTV4K': 'https://live.fanmingming.cn/tv/CCTV4K.png', 'CCTV16-4K奥林匹克频道': 'https://live.fanmingming.cn/tv/CCTV16.png', 'CCTV-16 4K奥林匹克': 'https://live.fanmingming.cn/tv/CCTV16.png', '欢笑剧场4K': 'https://live.fanmingming.cn/tv/欢笑剧场.png', '4K欢笑剧场': 'https://live.fanmingming.cn/tv/欢笑剧场.png', '丹东新闻综合': 'https://www.xn--rgv465a.top/tvlogo/丹东综合.png', '老故事': 'https://live.fanmingming.cn/tv/老故事.png', 'CCTV老故事': 'https://live.fanmingming.cn/tv/老故事.png', '沈阳新闻综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '营口新闻综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '阜新综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '辽宁卫视': 'https://live.fanmingming.cn/tv/辽宁卫视.png', '四川卫视': 'https://live.fanmingming.cn/tv/四川卫视.png', '四川卫视4K': 'https://live.fanmingming.cn/tv/四川卫视.png', '北京卫视': 'https://live.fanmingming.cn/tv/北京卫视.png', '北京卫视4K': 'https://live.fanmingming.cn/tv/北京卫视.png', '广东卫视': 'https://live.fanmingming.cn/tv/广东卫视.png', '广东卫视4K': 'https://live.fanmingming.cn/tv/广东卫视.png', '深圳卫视': 'https://live.fanmingming.cn/tv/深圳卫视.png', '深圳卫视4K': 'https://live.fanmingming.cn/tv/深圳卫视.png', '湖南卫视': 'https://live.fanmingming.cn/tv/湖南卫视.png', '湖南卫视4K': 'https://live.fanmingming.cn/tv/湖南卫视.png', '江苏卫视': 'https://live.fanmingming.cn/tv/江苏卫视.png', '江苏卫视4K': 'https://live.fanmingming.cn/tv/江苏卫视.png', '东方卫视': 'https://live.fanmingming.cn/tv/东方卫视.png', '东方卫视4K': 'https://live.fanmingming.cn/tv/东方卫视.png', '浙江卫视': 'https://live.fanmingming.cn/tv/浙江卫视.png', '浙江卫视4K': 'https://live.fanmingming.cn/tv/浙江卫视.png', '山东卫视': 'https://live.fanmingming.cn/tv/山东卫视.png', '山东卫视4K': 'https://live.fanmingming.cn/tv/山东卫视.png'}
+        _lkeys11 = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        def _logo11(_x):
+            return next((_x.get(_k) for _k in _lkeys11 if _x.get(_k)), "")
+        def _set_logo11(_x, _logo, _force=False):
+            if not _logo or (_logo11(_x) and not _force):
+                return
+            _done = False
+            for _k in _lkeys11:
+                if _k in _x:
+                    _x[_k] = _logo
+                    _done = True
+            if not _done:
+                _x["tvg_logo"] = _logo
+        def _fix_logos11():
+            for _x in deduped:
+                _lg = _HW11_LOGOS.get(_nm11(_x))
+                if _lg:
+                    _set_logo11(_x, _lg)
         # 移除死台辽宁移动电视同一地址的现表条目
         deduped[:] = [_x for _x in deduped if _url11(_x) != _HW11_DEAD]
         # 辽宁卫视4K 合并进辽宁卫视作第一线（同其他卫视4K），独立台移除，不挪组
@@ -365,10 +386,15 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                 for _x in _ln:
                     _x["_backup"] = True
                 _e["_pos"] = _ln[0].get("_pos", 0) - 0.001
+                _set_logo11(_e, _HW11_LOGOS.get("辽宁卫视", ""))
                 deduped.insert(deduped.index(_ln[0]), _e)
             deduped[:] = [_x for _x in deduped if not _is11(_x, "辽宁卫视4K")]
         for _name, _grp, _kind, _anchor, _url in _HW11_ITEMS:
-            if any(_url11(_x) == _url for _x in deduped):
+            _exist11 = [_x for _x in deduped if _url11(_x) == _url]
+            if _exist11:
+                _lg11 = _HW11_LOGOS.get(_name) or _HW11_LOGOS.get(_anchor)
+                for _x in _exist11:
+                    _set_logo11(_x, _lg11)
                 continue
             _same = [_x for _x in deduped if _norm11(_nm11(_x)) == _norm11(_anchor or _name)]
             if _kind == "new" and any(_norm11(_nm11(_x)) == _norm11(_name) for _x in deduped):
@@ -392,21 +418,20 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                 for _k in ("tvg_id", "tvg-id"):
                     if _k in _e:
                         _e[_k] = _name
-                _logo_nm = _re11.sub(r"4K$", "", _name)
-                _logo_nm = {"辽宁(之声)综合广播": "辽宁之声"}.get(_name, _logo_nm)
-                _logo = "https://live.fanmingming.cn/tv/" + _up11.quote(_logo_nm) + ".png"
-                _lset = False
-                for _k in ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon"):
-                    if _k in _e:
-                        _e[_k] = _logo
-                        _lset = True
-                if not _lset:
-                    _e["tvg_logo"] = _logo
+                _logo = _HW11_LOGOS.get(_name) or (
+                    "https://live.fanmingming.cn/tv/" + _up11.quote(
+                        _re11.sub(r"4K$", "", _name)) + ".png")
+                _set_logo11(_e, _logo, _force=True)
             for _k in _ukeys11:
                 if _k in _e:
                     _e[_k] = _url
             if not any(_k in _e for _k in _ukeys11):
                 _e["url"] = _url
+            if _kind == "upgrade":
+                _lg11 = _HW11_LOGOS.get(_name) or _HW11_LOGOS.get(_anchor)
+                _set_logo11(_e, _lg11)
+                for _x in _same:
+                    _set_logo11(_x, _lg11)
             _e["catchup"] = "default"
             _cs = _url + "&playseek={(b)yyyyMMddHHmmss}-{(e)yyyyMMddHHmmss}"
             _e["catchup_source"] = _cs
@@ -473,6 +498,7 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                 _sat_idx11 = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "卫视"]
                 _ins11 = (_sat_idx11[-1] + 1) if _sat_idx11 else len(deduped)
                 deduped[_ins11:_ins11] = _clones11
+        _fix_logos11()
         # 卫视组按行政级别稳定重排（只动卫视组内部槽位，其他组顺序不动；
         # 同台多线整组移动、线序不变，未知新台保持相对顺序排组末尾；幂等）
         _sat_order11 = [
@@ -529,11 +555,30 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
 """
 
 def _add_hw11(out):
-    if MARK11 in out:
-        return out
     items = HW11_DATA + (HW11_EXTRA if HW11_EXTRA_UPGRADES else [])
     block = HW11_BLOCK.replace("_HW11_DEAD", repr(HW11_DEAD_URL)).replace("_HW11_ITEMS", repr(items))
     lines = out.splitlines(True)
+    if MARK11 in out:
+        if "HW11-LOGO-20261217" in out:
+            print("py: v11 logo block already present, skip")
+            return out
+        for i, ln in enumerate(lines):
+            if MARK11 in ln and "inject" in ln:
+                indent = ln[:len(ln) - len(ln.lstrip(" "))]
+                for j in range(i + 1, len(lines)):
+                    if lines[j].rstrip("\n") == indent + "except Exception:":
+                        end = j + 1
+                        if end < len(lines) and lines[end].strip() == "pass":
+                            end += 1
+                        blk = "".join((indent + l[4:]) if l.startswith("    ") else l
+                                      for l in block.splitlines(True))
+                        lines[i:end] = [blk]
+                        print("py: v11 block replaced with logo version")
+                        return "".join(lines)
+                print("py: v11 old block end not found, abort (no change)")
+                sys.exit(1)
+        print("py: v11 mark found but block start not found, abort (no change)")
+        sys.exit(1)
     for i, ln in enumerate(lines):
         if ln.strip() == "deduped.sort(key=sort_key)":
             indent = ln[:len(ln) - len(ln.lstrip(" "))]
@@ -654,7 +699,19 @@ BACKUP_BLOCK = '''        deduped.append(winner)
 def patch_py():
     src = open(PY, encoding="utf-8").read()
     if MARK11 in src:
-        print("py: v11 already patched, skip")
+        out = _add_hw11(src)
+        if out == src:
+            print("py: v11 logo version already patched, skip")
+            return
+        shutil.copy2(PY, PY + ".bak-hd11logo")
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11logo", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 logo version ok")
         return
     if MARK10 in src:
         shutil.copy2(PY, PY + ".bak-hd11")
