@@ -98,6 +98,26 @@
 # 同名图（2026-12-17 HEAD 实查 200），辽宁地方份与卫视组份同一 URL；
 # 审计改全线每条（含 backup）台标非空，不再只查 winner。
 # 标记 HW11-ALIVEFIX-20261217，整块替换兼容 logofix 版。
+# CCTV16 排位+数字台台标修复（2026-12-17 12:05 真机截图：CCTV-15 后
+# 直接 CCTV-17，CCTV-16 4K奥林匹克排到老故事后 036 位；卫生健康/
+# 发现之旅/央视文化精品/CCTV中学生/证券服务/百姓健康无台标）：
+# 根因一：HW11 块后旧 V9 _hd9_sort(deduped) 还会再排一遍央视，它的
+# rank 表没有睛彩/国学/证券/百姓（全 40），且归一化删连字符/空格后
+# CCTV-16 4K 变 CCTV164K，正则 CCTV(\\d+) 贪婪吃成 164 台给 40，
+# 稳定排序把 16 4K 甩到老故事(39)
+# 后、证券前，与截图位置吻合；普通 CCTV-16奥林匹克又被「奥林匹克」
+# 条件误给 17.5 与 4K 台同 rank。修复：HW11 rank 与盒子旧
+# _hd9_rank1/_hd_rank8 一并改稳健版（数字限 \\d{1,2} 防 16+4K 黏连、
+# 剥 CCTV 前任意前缀、只有带 4K
+# 的 16 给 17.5、普通 16 给 18、数字尾部表补全 39.1-39.8），
+# patch_py 整段重写旧 rank 函数体，两处排序口径一致不再打架。
+# 根因二：数字台台标派生只填空不覆盖，条目残留坏图（如
+# CCTV中学生.png 实查 404、fanmingming 图）赢过派生图；央视文化精品
+# 带「央视」前缀派生没认。修复：央视组派生图强制覆盖、同步优先派生、
+# 剥央视前缀、六台映射补全（xn-- 同名图 2026-12-17 HEAD 实查 200：
+# 卫生健康/发现之旅/文化精品/中学生/证券服务/百姓健康），未知央视台
+# 用 CCTV-1.png 通用图兜底，全线审计含这些台。
+# 标记 HW11-CCTV16FIX-20261217，整块替换兼容 logofix/alivefix 版。
 # v10：央视排序移到 deduped.sort(key=sort_key) 之后物理重排
 # （v9 在 unique 循环内排，被 build_playlist 末尾 sort_key 全表排序覆盖，真机未生效）。
 # （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
@@ -239,23 +259,24 @@ CCTV_BLOCK_V8 = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standa
             def _hd_rank8(_x):
                 _n = _re8.sub(r"[\\s\\-_]+", "", _hd_nm(_x))
                 _n = _re8.sub(r"(高清|标清|HD|hd)$", "", _n)
+                if "CCTV" in _n.upper(): _n = _n[_n.upper().index("CCTV"):]
                 _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
                           "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
                           "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
                           "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
                           "文化精品": 34, "央视台球": 22.5, "台球": 22.5, "书画": 36,
-                          "收藏天下": 37, "中学生": 38, "老故事": 39,
+                          "收藏天下": 37, "中学生": 38, "老故事": 39, "睛彩竞技": 39.1, "睛彩青少": 39.2, "睛彩篮球": 39.3, "国学频道": 39.4, "证券服务": 39.5, "百姓健康": 39.6,
                           "女性": 28, "地理": 29}
                 _mk = _re8.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n)
                 if _mk: return -2 if _mk.group(1).upper() == "4K" else -1
-                _m = _re8.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+                _m = _re8.match(r"(?i)CCTV(\\d{1,2})(\\+)?(.*)$", _n)
                 if _m:
                     _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
                     if _num == "4":
                         if "欧洲" in _suf: return 4
                         if "美洲" in _suf: return 5
                         return 3
-                    if _num == "16" and ("4K" in _suf.upper() or "奥林匹克" in _suf): return 17.5
+                    if _num == "16" and "4K" in _suf.upper(): return 17.5
                     if _num == "5" and _plus: return 7
                     _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
                              "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
@@ -266,6 +287,8 @@ CCTV_BLOCK_V8 = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standa
                 _tail = _re8.sub(r"^央视", "", _tail)
                 for _k, _v in _named.items():
                     if _tail == _k or _tail.startswith(_k): return _v
+                if _tail.upper().startswith("CGTN"): return 39.7
+                if _tail.upper() == "CETV4": return 39.8
                 _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
                           "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
                           "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
@@ -297,22 +320,23 @@ CCTV_BLOCK = """        # HD-BACKUP-PATCH-V9 physically reorder CCTV subsequence
             import re as _re9
             _n = _re9.sub(r"[\\s\\-_]+", "", str(_n))
             _n = _re9.sub(r"(高清|标清|HD|hd)$", "", _n)
+            if "CCTV" in _n.upper(): _n = _n[_n.upper().index("CCTV"):]
             _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
                       "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
                       "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
                       "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
                       "文化精品": 34, "央视台球": 22.5, "台球": 22.5, "书画": 36,
-                      "收藏天下": 37, "中学生": 38, "老故事": 39}
+                      "收藏天下": 37, "中学生": 38, "老故事": 39, "睛彩竞技": 39.1, "睛彩青少": 39.2, "睛彩篮球": 39.3, "国学频道": 39.4, "证券服务": 39.5, "百姓健康": 39.6}
             _mk = _re9.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n)
             if _mk: return -2 if _mk.group(1).upper() == "4K" else -1
-            _m = _re9.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+            _m = _re9.match(r"(?i)CCTV(\\d{1,2})(\\+)?(.*)$", _n)
             if _m:
                 _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
                 if _num == "4":
                     if "欧洲" in _suf: return 4
                     if "美洲" in _suf: return 5
                     return 3
-                if _num == "16" and ("4K" in _suf.upper() or "奥林匹克" in _suf): return 17.5
+                if _num == "16" and "4K" in _suf.upper(): return 17.5
                 if _num == "5" and _plus: return 7
                 _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
                          "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
@@ -323,6 +347,8 @@ CCTV_BLOCK = """        # HD-BACKUP-PATCH-V9 physically reorder CCTV subsequence
             _tail = _re9.sub(r"^央视", "", _tail)
             for _k, _v in _named.items():
                 if _tail == _k or _tail.startswith(_k): return _v
+            if _tail.upper().startswith("CGTN"): return 39.7
+            if _tail.upper() == "CETV4": return 39.8
             _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
                       "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
                       "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
@@ -403,7 +429,7 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
             return _re11.sub(r"[\\s\\-_()（）]+", "", str(_s)).upper()
         # HW11-LOGO-20261217 台标映射（2026-12-17 实查 HEAD 200；
         # 营口公共/阜新教育/沈阳·营口新闻综合/阜新综合各库无图，用同类台兜底）
-        _HW11_LOGOS = {'丹东生活': 'https://www.xn--rgv465a.top/tvlogo/丹东生活.png', '营口公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '阜新教育': 'https://www.xn--rgv465a.top/tvlogo/辽宁教育青少.png', '辽宁(之声)综合广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁之声.png', '辽宁交通广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁交通广播.png', '睛彩竞技': 'https://www.xn--rgv465a.top/tvlogo/睛彩竞技.png', '睛彩青少': 'https://www.xn--rgv465a.top/tvlogo/睛彩青少.png', '睛彩篮球': 'https://www.xn--rgv465a.top/tvlogo/睛彩篮球.png', '国学频道': 'https://www.xn--rgv465a.top/tvlogo/国学频道.png', '证券服务': 'https://www.xn--rgv465a.top/tvlogo/证券服务.png', '百姓健康': 'https://www.xn--rgv465a.top/tvlogo/百姓健康.png', 'CETV4': 'https://www.xn--rgv465a.top/tvlogo/CETV4.png', '嘉佳卡通': 'https://www.xn--rgv465a.top/tvlogo/嘉佳卡通.png', '聚鲨环球精选': 'https://www.xn--rgv465a.top/tvlogo/聚鲨环球精选.png', '优购物': 'https://www.xn--rgv465a.top/tvlogo/优购物.png', 'CCTV-4K超高清': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', 'CCTV4K': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', 'CCTV16-4K奥林匹克频道': 'https://www.xn--rgv465a.top/tvlogo/CCTV-16.png', 'CCTV-16 4K奥林匹克': 'https://www.xn--rgv465a.top/tvlogo/CCTV-16.png', '欢笑剧场4K': 'https://www.xn--rgv465a.top/tvlogo/欢笑剧场.png', '4K欢笑剧场': 'https://www.xn--rgv465a.top/tvlogo/欢笑剧场.png', '丹东新闻综合': 'https://www.xn--rgv465a.top/tvlogo/丹东综合.png', '老故事': 'https://www.xn--rgv465a.top/tvlogo/老故事.png', 'CCTV老故事': 'https://www.xn--rgv465a.top/tvlogo/老故事.png', '沈阳新闻综合': 'https://tb.zbds.top/logo/沈阳新闻综合.png', '营口新闻综合': 'https://tb.zbds.top/logo/营口新闻综合.png', '阜新综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '辽宁卫视': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '四川卫视': 'https://www.xn--rgv465a.top/tvlogo/四川卫视.png', '四川卫视4K': 'https://www.xn--rgv465a.top/tvlogo/四川卫视.png', '北京卫视': 'https://www.xn--rgv465a.top/tvlogo/北京卫视.png', '北京卫视4K': 'https://www.xn--rgv465a.top/tvlogo/北京卫视.png', '广东卫视': 'https://www.xn--rgv465a.top/tvlogo/广东卫视.png', '广东卫视4K': 'https://www.xn--rgv465a.top/tvlogo/广东卫视.png', '深圳卫视': 'https://www.xn--rgv465a.top/tvlogo/深圳卫视.png', '深圳卫视4K': 'https://www.xn--rgv465a.top/tvlogo/深圳卫视.png', '湖南卫视': 'https://www.xn--rgv465a.top/tvlogo/湖南卫视.png', '湖南卫视4K': 'https://www.xn--rgv465a.top/tvlogo/湖南卫视.png', '江苏卫视': 'https://www.xn--rgv465a.top/tvlogo/江苏卫视.png', '江苏卫视4K': 'https://www.xn--rgv465a.top/tvlogo/江苏卫视.png', '东方卫视': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '东方卫视4K': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '浙江卫视': 'https://www.xn--rgv465a.top/tvlogo/浙江卫视.png', '浙江卫视4K': 'https://www.xn--rgv465a.top/tvlogo/浙江卫视.png', '山东卫视': 'https://www.xn--rgv465a.top/tvlogo/山东卫视.png', '山东卫视4K': 'https://www.xn--rgv465a.top/tvlogo/山东卫视.png', 'CCTV1': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV-1': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV-1综合': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV1综合': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV4K真4K': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', '辽宁公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '辽宁都市': 'https://www.xn--rgv465a.top/tvlogo/辽宁都市.png', '辽宁影视剧': 'https://tb.zbds.top/logo/辽宁影视剧.png', '辽宁体育': 'https://tb.zbds.top/logo/辽宁体育.png', '辽宁生活': 'https://www.xn--rgv465a.top/tvlogo/辽宁生活.png', '辽宁经济': 'https://tb.zbds.top/logo/辽宁经济.png', '辽宁北方': 'https://www.xn--rgv465a.top/tvlogo/辽宁北方.png', '辽宁教育青少': 'https://tb.zbds.top/logo/辽宁教育青少.png', '蒙语卫视': 'https://www.xn--rgv465a.top/tvlogo/内蒙古蒙语卫视.png', '珠江卫视': 'https://gitee.com/suxuang/logo/raw/master/mylogo/广东珠江.png', '澳门卫视': 'https://gitee.com/suxuang/epglogo/raw/master/gangaotai/Aoshi1.png', '凤凰卫视': 'https://www.xn--rgv465a.top/tvlogo/凤凰卫视.png', '西藏卫视藏语': 'https://www.xn--rgv465a.top/tvlogo/西藏卫视.png', '陕西农林卫视': 'https://www.xn--rgv465a.top/tvlogo/陕西农林卫视.png', '上海卫视': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '辽河文化生活': 'https://www.xn--rgv465a.top/tvlogo/辽宁生活.png', '锦州': 'https://tb.zbds.top/logo/锦州.png', '大连新闻综合': 'https://tb.zbds.top/logo/大连新闻综合.png', '朝阳融媒': 'https://www.xn--rgv465a.top/tvlogo/朝阳融媒.png', '辽宁宜佳购物': 'https://www.xn--rgv465a.top/tvlogo/辽宁宜佳购物.png', '本溪综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '辽阳新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '鞍山新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '抚顺综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '锦州新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '盘锦新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '铁岭新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '葫芦岛新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '朝阳新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png'}
+        _HW11_LOGOS = {'丹东生活': 'https://www.xn--rgv465a.top/tvlogo/丹东生活.png', '营口公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '阜新教育': 'https://www.xn--rgv465a.top/tvlogo/辽宁教育青少.png', '辽宁(之声)综合广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁之声.png', '辽宁交通广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁交通广播.png', '睛彩竞技': 'https://www.xn--rgv465a.top/tvlogo/睛彩竞技.png', '睛彩青少': 'https://www.xn--rgv465a.top/tvlogo/睛彩青少.png', '睛彩篮球': 'https://www.xn--rgv465a.top/tvlogo/睛彩篮球.png', '国学频道': 'https://www.xn--rgv465a.top/tvlogo/国学频道.png', '证券服务': 'https://www.xn--rgv465a.top/tvlogo/证券服务.png', '百姓健康': 'https://www.xn--rgv465a.top/tvlogo/百姓健康.png', 'CETV4': 'https://www.xn--rgv465a.top/tvlogo/CETV4.png', '嘉佳卡通': 'https://www.xn--rgv465a.top/tvlogo/嘉佳卡通.png', '聚鲨环球精选': 'https://www.xn--rgv465a.top/tvlogo/聚鲨环球精选.png', '优购物': 'https://www.xn--rgv465a.top/tvlogo/优购物.png', 'CCTV-4K超高清': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', 'CCTV4K': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', 'CCTV16-4K奥林匹克频道': 'https://www.xn--rgv465a.top/tvlogo/CCTV-16.png', 'CCTV-16 4K奥林匹克': 'https://www.xn--rgv465a.top/tvlogo/CCTV-16.png', '欢笑剧场4K': 'https://www.xn--rgv465a.top/tvlogo/欢笑剧场.png', '4K欢笑剧场': 'https://www.xn--rgv465a.top/tvlogo/欢笑剧场.png', '丹东新闻综合': 'https://www.xn--rgv465a.top/tvlogo/丹东综合.png', '老故事': 'https://www.xn--rgv465a.top/tvlogo/老故事.png', 'CCTV老故事': 'https://www.xn--rgv465a.top/tvlogo/老故事.png', '沈阳新闻综合': 'https://tb.zbds.top/logo/沈阳新闻综合.png', '营口新闻综合': 'https://tb.zbds.top/logo/营口新闻综合.png', '阜新综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '辽宁卫视': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '四川卫视': 'https://www.xn--rgv465a.top/tvlogo/四川卫视.png', '四川卫视4K': 'https://www.xn--rgv465a.top/tvlogo/四川卫视.png', '北京卫视': 'https://www.xn--rgv465a.top/tvlogo/北京卫视.png', '北京卫视4K': 'https://www.xn--rgv465a.top/tvlogo/北京卫视.png', '广东卫视': 'https://www.xn--rgv465a.top/tvlogo/广东卫视.png', '广东卫视4K': 'https://www.xn--rgv465a.top/tvlogo/广东卫视.png', '深圳卫视': 'https://www.xn--rgv465a.top/tvlogo/深圳卫视.png', '深圳卫视4K': 'https://www.xn--rgv465a.top/tvlogo/深圳卫视.png', '湖南卫视': 'https://www.xn--rgv465a.top/tvlogo/湖南卫视.png', '湖南卫视4K': 'https://www.xn--rgv465a.top/tvlogo/湖南卫视.png', '江苏卫视': 'https://www.xn--rgv465a.top/tvlogo/江苏卫视.png', '江苏卫视4K': 'https://www.xn--rgv465a.top/tvlogo/江苏卫视.png', '东方卫视': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '东方卫视4K': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '浙江卫视': 'https://www.xn--rgv465a.top/tvlogo/浙江卫视.png', '浙江卫视4K': 'https://www.xn--rgv465a.top/tvlogo/浙江卫视.png', '山东卫视': 'https://www.xn--rgv465a.top/tvlogo/山东卫视.png', '山东卫视4K': 'https://www.xn--rgv465a.top/tvlogo/山东卫视.png', 'CCTV1': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV-1': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV-1综合': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV1综合': 'https://www.xn--rgv465a.top/tvlogo/CCTV-1.png', 'CCTV4K真4K': 'https://www.xn--rgv465a.top/tvlogo/CCTV4K.png', '辽宁公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '辽宁都市': 'https://www.xn--rgv465a.top/tvlogo/辽宁都市.png', '辽宁影视剧': 'https://tb.zbds.top/logo/辽宁影视剧.png', '辽宁体育': 'https://tb.zbds.top/logo/辽宁体育.png', '辽宁生活': 'https://www.xn--rgv465a.top/tvlogo/辽宁生活.png', '辽宁经济': 'https://tb.zbds.top/logo/辽宁经济.png', '辽宁北方': 'https://www.xn--rgv465a.top/tvlogo/辽宁北方.png', '辽宁教育青少': 'https://tb.zbds.top/logo/辽宁教育青少.png', '蒙语卫视': 'https://www.xn--rgv465a.top/tvlogo/内蒙古蒙语卫视.png', '珠江卫视': 'https://gitee.com/suxuang/logo/raw/master/mylogo/广东珠江.png', '澳门卫视': 'https://gitee.com/suxuang/epglogo/raw/master/gangaotai/Aoshi1.png', '凤凰卫视': 'https://www.xn--rgv465a.top/tvlogo/凤凰卫视.png', '西藏卫视藏语': 'https://www.xn--rgv465a.top/tvlogo/西藏卫视.png', '陕西农林卫视': 'https://www.xn--rgv465a.top/tvlogo/陕西农林卫视.png', '上海卫视': 'https://www.xn--rgv465a.top/tvlogo/东方卫视.png', '辽河文化生活': 'https://www.xn--rgv465a.top/tvlogo/辽宁生活.png', '锦州': 'https://tb.zbds.top/logo/锦州.png', '大连新闻综合': 'https://tb.zbds.top/logo/大连新闻综合.png', '朝阳融媒': 'https://www.xn--rgv465a.top/tvlogo/朝阳融媒.png', '辽宁宜佳购物': 'https://www.xn--rgv465a.top/tvlogo/辽宁宜佳购物.png', '本溪综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '辽阳新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '鞍山新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '抚顺综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '锦州新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '盘锦新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '铁岭新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '葫芦岛新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', '朝阳新闻综合': 'https://tb.zbds.top/logo/辽宁卫视.png', 'CCTV-卫生健康': 'https://www.xn--rgv465a.top/tvlogo/卫生健康.png', '卫生健康': 'https://www.xn--rgv465a.top/tvlogo/卫生健康.png', 'CCTV-发现之旅': 'https://www.xn--rgv465a.top/tvlogo/发现之旅.png', '发现之旅': 'https://www.xn--rgv465a.top/tvlogo/发现之旅.png', '央视文化精品': 'https://www.xn--rgv465a.top/tvlogo/文化精品.png', '文化精品': 'https://www.xn--rgv465a.top/tvlogo/文化精品.png', 'CCTV中学生': 'https://www.xn--rgv465a.top/tvlogo/中学生.png', '中学生': 'https://www.xn--rgv465a.top/tvlogo/中学生.png', 'CCTV-证券服务': 'https://www.xn--rgv465a.top/tvlogo/证券服务.png', 'CCTV-百姓健康': 'https://www.xn--rgv465a.top/tvlogo/百姓健康.png'}
         # HW11-LOGOSYNC-20261217 台标字段全集：同台两份条目字段集可能不同
         # （一份只有 tvg-logo、一份有 logo/logo_url），只写已存在字段会漏掉
         # 输出实际读的那个字段（真机辽宁地方辽宁卫视无台标根因），故全字段写
@@ -436,7 +462,7 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
             if _re11.match(r"(?i)CCTV-?5\\+(体育赛事)?$", _n):
                 return "https://www.xn--rgv465a.top/tvlogo/CCTV-5+.png"
             if _grp11(_x) == "央视":
-                _dig = _re11.sub(r"(?i)^CCTV-?", "", _n)
+                _dig = _re11.sub(r"^央视", "", _re11.sub(r"(?i)^CCTV-?", "", _n))
                 if _dig in ("风云足球", "风云音乐", "风云剧场", "第一剧场",
                             "怀旧剧场", "兵器科技", "女性时尚", "世界地理",
                             "卫生健康", "发现之旅", "电视指南", "高尔夫网球",
@@ -445,6 +471,11 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                     _fn = "CGTN" if _n.upper().startswith("CGTN") else \
                         ("CCTV" + _dig if _dig in ("4欧洲", "4美洲") else _dig)
                     return "https://www.xn--rgv465a.top/tvlogo/" + _up11.quote(_fn) + ".png"
+            # HW11-CCTV16FIX-20261217 未知央视台通用图兜底（CCTV.png 实查
+            # 404，用实查 200 的 CCTV-1.png），全线审计不许空白
+            if _grp11(_x) == "央视" and (_n.upper().startswith("CCTV")
+                                          or _n.startswith("央视")):
+                return "https://www.xn--rgv465a.top/tvlogo/CCTV-1.png"
             _sat = {"上海东方卫视": "东方卫视"}.get(_n, _n)
             if _grp11(_x) == "卫视" and _sat.endswith("卫视") \
                     and _sat not in _logo_no_derive11:
@@ -455,7 +486,8 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                 _lg = _derive_logo11(_x)
                 if _lg:
                     # 辽宁卫视/CCTV1 强制覆盖：残留坏图/空字段不许赢过映射图
-                    _force = _canon11(_nm11(_x)) in ("辽宁卫视", "CCTV1")
+                    _force = (_grp11(_x) == "央视"
+                              or _canon11(_nm11(_x)) in ("辽宁卫视", "CCTV1"))
                     _set_logo11(_x, _lg, _force=_force)
         # HW11-LOGOSYNC-20261217 同台台标同步：按归一台名（异名归一）分组，
         # 任一线/任一份有台标则全台所有条目强制补同一张；辽宁卫视优先用
@@ -497,7 +529,8 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                             _freq[_logo11(_x)] = _freq.get(_logo11(_x), 0) + 1
                     if _freq:
                         _pick = max(_freq, key=lambda _k: _freq[_k])
-                if _names & {"辽宁卫视", "CCTV1"}:
+                if _names & {"辽宁卫视", "CCTV1"} or any(
+                        _grp11(_x) == "央视" for _x in _ents):
                     _pick = next((_derive_logo11(_x) for _x in _ents
                                   if _derive_logo11(_x)), _pick)
                 if not _pick:
@@ -895,6 +928,8 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         # 央视组内序重排（2026-12-17 10:47 用户定版：CCTV4K真4K 第一位、
         # CCTV-1 第二（CCTV8K 已删）；CCTV-16 4K奥林匹克在 CCTV-15 后
         # 15→16 4K→16→17；央视台球紧跟风云足球；CCTV-4欧洲/美洲紧跟国际）
+        # HW11-CCTV16FIX-20261217 rank 稳健化：剥 CCTV 前任意前缀，
+        # 只有带 4K 的 16 给 17.5，普通 CCTV-16奥林匹克给 18
         def _cctv_rank11(_x):
             _best = 40
             for _k in _nkeys11 + ("tvg_id", "tvg-id", "tvgId"):
@@ -903,6 +938,8 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                     continue
                 _n = _re11.sub(r"[\s\-_]+", "", _v.strip())
                 _n = _re11.sub(r"(高清|标清|HD|hd)$", "", _n)
+                if "CCTV" in _n.upper():
+                    _n = _n[_n.upper().index("CCTV"):]
                 _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
                           "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
                           "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
@@ -911,14 +948,14 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                           "收藏天下": 37, "中学生": 38, "老故事": 39,
                           "睛彩竞技": 39.1, "睛彩青少": 39.2, "睛彩篮球": 39.3,
                           "国学频道": 39.4, "证券服务": 39.5, "百姓健康": 39.6}
-                if _n.upper().startswith("CCTV16") and ("4K" in _n.upper() or "奥林匹克" in _n):
+                if _n.upper().startswith("CCTV16") and "4K" in _n.upper():
                     _r = 17.5
                 elif _n.upper().startswith("CCTV16"):
                     _r = 18
                 elif _re11.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n):
                     _r = -2 if "4K" in _n.upper() else -1
                 else:
-                    _m = _re11.match(r"(?i)CCTV(\d+)(\+)?(.*)$", _n)
+                    _m = _re11.match(r"(?i)CCTV(\d{1,2})(\+)?(.*)$", _n)
                     if _m:
                         _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
                         if _num == "4":
@@ -1005,8 +1042,8 @@ def _add_hw11(out):
     block = HW11_BLOCK.replace("_HW11_DEAD", repr(HW11_DEAD_URL)).replace("_HW11_ITEMS", repr(items))
     lines = out.splitlines(True)
     if MARK11 in out:
-        if "HW11-ALIVEFIX-20261217" in out:
-            print("py: v11 alivefix block already present, skip")
+        if "HW11-CCTV16FIX-20261217" in out:
+            print("py: v11 cctv16fix block already present, skip")
             return out
         for i, ln in enumerate(lines):
             if MARK11 in ln and "inject" in ln:
@@ -1020,7 +1057,7 @@ def _add_hw11(out):
                         blk = "".join((indent + l[4:]) if l.startswith("    ") else l
                                       for l in block.splitlines(True))
                         lines[i:end] = [blk]
-                        print("py: v11 block replaced with alivefix version")
+                        print("py: v11 block replaced with cctv16fix version")
                         return "".join(lines)
                 print("py: v11 old block end not found, abort (no change)")
                 sys.exit(1)
@@ -1143,10 +1180,79 @@ BACKUP_BLOCK = '''        deduped.append(winner)
             deduped.append(_bak)
 '''
 
+
+def _patch_hd9_rank(out):
+    # HW11-CCTV16FIX-20261217 整段重写盒子旧 V8/V9 央视 rank 函数体为
+    # 稳健版（与 HW11 _cctv_rank11 同口径）：旧 _hd9_sort 在 HW11 块后
+    # 再排央视，rank 表缺数字尾部台、台名带前缀匹配失败给 40，会把
+    # CCTV-16 4K奥林匹克甩到老故事后（2026-12-17 12:05 真机 036 位）。
+    import re as _re_patch
+    _named = ('{"风云足球": 22, "风云音乐": 23, "风云剧场": 24, '
+              '"第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27, '
+              '"女性时尚": 28, "世界地理": 29, "卫生健康": 30, '
+              '"发现之旅": 31, "电视指南": 32, "高尔夫网球": 33, '
+              '"文化精品": 34, "央视台球": 22.5, "台球": 22.5, "书画": 36, '
+              '"收藏天下": 37, "中学生": 38, "老故事": 39, '
+              '"睛彩竞技": 39.1, "睛彩青少": 39.2, "睛彩篮球": 39.3, '
+              '"国学频道": 39.4, "证券服务": 39.5, "百姓健康": 39.6, '
+              '"女性": 28, "地理": 29}')
+    _alias = ('{"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4, '
+              '"美洲": 5, "体育": 6, "电影": 8, "军事": 9, '
+              '"国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12, '
+              '"戏曲": 13, "社会与法": 14, "新闻": 15, "少儿": 16, '
+              '"音乐": 17, "奥林匹克": 18, "农业农村": 19}')
+    def _body(_indent, _arg):
+        _b = _indent + "    "
+        _lines = [
+            _b + "import re as _re9",
+            _b + '_n = _re9.sub(r"[\\s\\-_]+", "", ' + _arg + ")",
+            _b + '_n = _re9.sub(r"(高清|标清|HD|hd)$", "", _n)',
+            _b + 'if "CCTV" in _n.upper(): _n = _n[_n.upper().index("CCTV"):]',
+            _b + "_named = " + _named,
+            _b + '_mk = _re9.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n)',
+            _b + 'if _mk: return -2 if _mk.group(1).upper() == "4K" else -1',
+            _b + '_m = _re9.match(r"(?i)CCTV(\\d{1,2})(\\+)?(.*)$", _n)',
+            _b + "if _m:",
+            _b + '    _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)',
+            _b + '    if _num == "4":',
+            _b + '        if "欧洲" in _suf: return 4',
+            _b + '        if "美洲" in _suf: return 5',
+            _b + "        return 3",
+            _b + '    if _num == "16" and "4K" in _suf.upper(): return 17.5',
+            _b + '    if _num == "5" and _plus: return 7',
+            _b + '    _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9, '
+                 '"8": 10, "9": 11, "10": 12, "11": 13, "12": 14, '
+                 '"13": 15, "14": 16, "15": 17, "16": 18, "17": 19}',
+            _b + "    if _num in _base: return _base[_num]",
+            _b + "    return 40",
+            _b + '_tail = _re9.sub(r"(?i)^CCTV", "", _n)',
+            _b + '_tail = _re9.sub(r"^央视", "", _tail)',
+            _b + "for _k, _v in _named.items():",
+            _b + "    if _tail == _k or _tail.startswith(_k): return _v",
+            _b + 'if _tail.upper().startswith("CGTN"): return 39.7',
+            _b + 'if _tail.upper() == "CETV4": return 39.8',
+            _b + "_alias = " + _alias,
+            _b + "for _k, _v in _alias.items():",
+            _b + "    if _tail == _k or _tail.startswith(_k): return _v",
+            _b + "return 40",
+        ]
+        return "\n".join(_lines) + "\n"
+    for _fname, _arg in (("_hd9_rank1", "str(_n)"), ("_hd_rank8", "_hd_nm(_x)")):
+        _pat = _re_patch.compile(
+            r"(?m)^([ ]*)def " + _fname + r"\([^)]*\):\n"
+            r"(?:(?:\1[ ]+.*)?\n)*?(?=\1def |\Z)")
+        def _repl(_mm, _arg=_arg, _fname=_fname):
+            _indent = _mm.group(1)
+            _param = "_n" if _fname == "_hd9_rank1" else "_x"
+            return (_indent + "def " + _fname + "(" + _param + "):\n"
+                    + _body(_indent, _arg))
+        out = _pat.sub(_repl, out, count=1)
+    return out
+
 def patch_py():
     src = open(PY, encoding="utf-8").read()
     if MARK11 in src:
-        out = _add_hw11(src)
+        out = _patch_hd9_rank(_add_hw11(src))
         # 盒子里旧 V8/V9 央视重排块（_hd9_sort 在 HW11 之后跑）同步新央视序，
         # 防它把 CCTV4K真4K/8K/16 4K/台球排回旧位置
         for _o, _n in (('"央视台球": 35', '"央视台球": 22.5, "台球": 22.5'),
@@ -1156,20 +1262,20 @@ def patch_py():
         if 'if _num == "16" and ("4K" in _suf.upper()' not in out:
             import re as _re_patch
             out = _re_patch.sub(r'(?m)^([ ]*)if _num == "5" and _plus: return 7$',
-                                r'\1if _num == "16" and ("4K" in _suf.upper() or "奥林匹克" in _suf): return 17.5\n'
+                                r'\1if _num == "16" and "4K" in _suf.upper(): return 17.5\n'
                                 r'\1if _num == "5" and _plus: return 7', out)
         if out == src:
-            print("py: v11 alivefix version already patched, skip")
+            print("py: v11 cctv16fix version already patched, skip")
             return
-        shutil.copy2(PY, PY + ".bak-hd11alivefix")
+        shutil.copy2(PY, PY + ".bak-hd11cctv16fix")
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd11alivefix", PY)
+            shutil.copy2(PY + ".bak-hd11cctv16fix", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v11 alivefix version ok")
+        print("py: upgraded to v11 cctv16fix version ok")
         return
     if MARK10 in src:
         shutil.copy2(PY, PY + ".bak-hd11")
