@@ -64,6 +64,13 @@
 # 注入 CCTV8K 紧随其后、CCTV-1 第三；CCTV-16 4K奥林匹克放 CCTV-15 后面
 # （15→16 4K→16→17）；央视台球放风云足球后面。标记 HW11-CCTVORDER-20261217。
 # 用户未部署 final 版，盒子仍 nocross 版，本版整块替换兼容 nocross→新版。
+# 台标同步（2026-12-17 11:16 真机：卫视组辽宁卫视有台标、辽宁地方组同台
+# 无台标）：旧 _set_logo11 只写条目已存在的台标字段，两份条目字段集不同
+# （一份只有 tvg-logo、一份有 logo），输出读的字段仍为空。修复：台标全
+# 字段无条件写入（tvg_logo/tvg-logo/logo/icon/logo_url/image 等一并）；
+# 块尾同台台标同步——按归一台名分组，任一线有台标则全台所有条目补同一
+# 张（辽宁卫视优先用卫视组那张），v11 动过的台逐台核非空且一致并打印
+# 自检日志。标记 HW11-LOGOSYNC-20261217，整块替换兼容 cctvorder 版。
 # v10：央视排序移到 deduped.sort(key=sort_key) 之后物理重排
 # （v9 在 unique 循环内排，被 build_playlist 末尾 sort_key 全表排序覆盖，真机未生效）。
 # （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
@@ -370,24 +377,83 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         # HW11-LOGO-20261217 台标映射（2026-12-17 实查 HEAD 200；
         # 营口公共/阜新教育/沈阳·营口新闻综合/阜新综合各库无图，用同类台兜底）
         _HW11_LOGOS = {'丹东生活': 'https://www.xn--rgv465a.top/tvlogo/丹东生活.png', '营口公共': 'https://www.xn--rgv465a.top/tvlogo/辽宁公共.png', '阜新教育': 'https://www.xn--rgv465a.top/tvlogo/辽宁教育青少.png', '辽宁(之声)综合广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁之声.png', '辽宁交通广播': 'https://www.xn--rgv465a.top/tvlogo/辽宁交通广播.png', '睛彩竞技': 'https://live.fanmingming.cn/tv/睛彩竞技.png', '睛彩青少': 'https://live.fanmingming.cn/tv/睛彩青少.png', '睛彩篮球': 'https://live.fanmingming.cn/tv/睛彩篮球.png', '国学频道': 'https://www.xn--rgv465a.top/tvlogo/国学频道.png', '证券服务': 'https://live.fanmingming.cn/tv/证券服务.png', '百姓健康': 'https://live.fanmingming.cn/tv/百姓健康.png', 'CETV4': 'https://live.fanmingming.cn/tv/CETV4.png', '嘉佳卡通': 'https://live.fanmingming.cn/tv/嘉佳卡通.png', '聚鲨环球精选': 'https://live.fanmingming.cn/tv/聚鲨环球精选.png', '优购物': 'https://live.fanmingming.cn/tv/优购物.png', 'CCTV-4K超高清': 'https://live.fanmingming.cn/tv/CCTV4K.png', 'CCTV4K': 'https://live.fanmingming.cn/tv/CCTV4K.png', 'CCTV-8K': 'https://live.fanmingming.cn/tv/CCTV8K.png', 'CCTV8K': 'https://live.fanmingming.cn/tv/CCTV8K.png', 'CCTV16-4K奥林匹克频道': 'https://live.fanmingming.cn/tv/CCTV16.png', 'CCTV-16 4K奥林匹克': 'https://live.fanmingming.cn/tv/CCTV16.png', '欢笑剧场4K': 'https://live.fanmingming.cn/tv/欢笑剧场.png', '4K欢笑剧场': 'https://live.fanmingming.cn/tv/欢笑剧场.png', '丹东新闻综合': 'https://www.xn--rgv465a.top/tvlogo/丹东综合.png', '老故事': 'https://live.fanmingming.cn/tv/老故事.png', 'CCTV老故事': 'https://live.fanmingming.cn/tv/老故事.png', '沈阳新闻综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '营口新闻综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '阜新综合': 'https://www.xn--rgv465a.top/tvlogo/辽宁卫视.png', '辽宁卫视': 'https://live.fanmingming.cn/tv/辽宁卫视.png', '四川卫视': 'https://live.fanmingming.cn/tv/四川卫视.png', '四川卫视4K': 'https://live.fanmingming.cn/tv/四川卫视.png', '北京卫视': 'https://live.fanmingming.cn/tv/北京卫视.png', '北京卫视4K': 'https://live.fanmingming.cn/tv/北京卫视.png', '广东卫视': 'https://live.fanmingming.cn/tv/广东卫视.png', '广东卫视4K': 'https://live.fanmingming.cn/tv/广东卫视.png', '深圳卫视': 'https://live.fanmingming.cn/tv/深圳卫视.png', '深圳卫视4K': 'https://live.fanmingming.cn/tv/深圳卫视.png', '湖南卫视': 'https://live.fanmingming.cn/tv/湖南卫视.png', '湖南卫视4K': 'https://live.fanmingming.cn/tv/湖南卫视.png', '江苏卫视': 'https://live.fanmingming.cn/tv/江苏卫视.png', '江苏卫视4K': 'https://live.fanmingming.cn/tv/江苏卫视.png', '东方卫视': 'https://live.fanmingming.cn/tv/东方卫视.png', '东方卫视4K': 'https://live.fanmingming.cn/tv/东方卫视.png', '浙江卫视': 'https://live.fanmingming.cn/tv/浙江卫视.png', '浙江卫视4K': 'https://live.fanmingming.cn/tv/浙江卫视.png', '山东卫视': 'https://live.fanmingming.cn/tv/山东卫视.png', '山东卫视4K': 'https://live.fanmingming.cn/tv/山东卫视.png'}
-        _lkeys11 = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        # HW11-LOGOSYNC-20261217 台标字段全集：同台两份条目字段集可能不同
+        # （一份只有 tvg-logo、一份有 logo/logo_url），只写已存在字段会漏掉
+        # 输出实际读的那个字段（真机辽宁地方辽宁卫视无台标根因），故全字段写
+        _lkeys11 = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon",
+                    "logo_url", "logoUrl", "image", "img", "pic", "picture",
+                    "thumbnail", "cover", "icon_url")
         def _logo11(_x):
-            return next((_x.get(_k) for _k in _lkeys11 if _x.get(_k)), "")
+            return next((_x.get(_k) for _k in _lkeys11
+                         if isinstance(_x.get(_k), str) and _x[_k].strip()), "")
         def _set_logo11(_x, _logo, _force=False):
             if not _logo or (_logo11(_x) and not _force):
                 return
-            _done = False
             for _k in _lkeys11:
-                if _k in _x:
-                    _x[_k] = _logo
-                    _done = True
-            if not _done:
-                _x["tvg_logo"] = _logo
+                _x[_k] = _logo
         def _fix_logos11():
             for _x in deduped:
                 _lg = _HW11_LOGOS.get(_nm11(_x))
                 if _lg:
                     _set_logo11(_x, _lg)
+        # HW11-LOGOSYNC-20261217 同台台标同步：按归一台名（异名归一）分组，
+        # 任一线/任一份有台标则全台所有条目强制补同一张；辽宁卫视优先用
+        # 卫视组那张；全台都无台标时用 _HW11_LOGOS 映射（实查 200）兜底。
+        # 返回 (同步条目数, v11 动过的台中仍无台标名单)
+        _logo_canon11 = {"上海东方卫视": "东方卫视", "东方卫视4K": "东方卫视",
+                         "CCTV4K真4K": "CCTV4K", "CCTV-4K真4K": "CCTV4K",
+                         "CCTV-4K超高清": "CCTV4K", "CCTV-4K": "CCTV4K",
+                         "CCTV8K": "CCTV-8K", "CCTV16-4K奥林匹克频道": "CCTV-16 4K奥林匹克",
+                         "欢笑剧场4K": "4K欢笑剧场", "老故事": "CCTV老故事",
+                         "国学": "国学频道", "辽宁之声": "辽宁(之声)综合广播",
+                         "辽宁综合广播": "辽宁(之声)综合广播"}
+        def _canon11(_n):
+            _n = _re11.sub(r"[（(【].*?[）)】]", "", str(_n)).strip()
+            _n = _re11.sub(r"(?i)(4K|8K|高清|标清|FHD|HD)+$", "", _n).strip() \
+                if _n not in _logo_canon11 else _n
+            return _logo_canon11.get(_n, _n)
+        def _sync_logos11():
+            _by11 = {}
+            for _x in deduped:
+                _by11.setdefault(_norm11(_canon11(_nm11(_x))), []).append(_x)
+            _synced11 = 0
+            for _ents in _by11.values():
+                _names = {_canon11(_nm11(_x)) for _x in _ents}
+                _pick = ""
+                if "辽宁卫视" in _names:
+                    _pick = next((_logo11(_x) for _x in _ents
+                                  if _grp11(_x) == "卫视" and _logo11(_x)), "")
+                if not _pick:
+                    _freq = {}
+                    for _x in _ents:
+                        if _logo11(_x):
+                            _freq[_logo11(_x)] = _freq.get(_logo11(_x), 0) + 1
+                    if _freq:
+                        _pick = max(_freq, key=lambda _k: _freq[_k])
+                if not _pick:
+                    _pick = next((_HW11_LOGOS[_n] for _x in _ents
+                                  for _n in (_nm11(_x), _canon11(_nm11(_x)))
+                                  if _n in _HW11_LOGOS), "")
+                if _pick:
+                    for _x in _ents:
+                        if _logo11(_x) != _pick or any(
+                                _x.get(_k) != _pick for _k in _lkeys11):
+                            _set_logo11(_x, _pick, _force=True)
+                            _synced11 += 1
+            _touched11 = []
+            for (_n, _g, _k, _a, _u) in _HW11_ITEMS:
+                for _t in (_n, _a):
+                    if _t and not _t.startswith("@") \
+                            and _canon11(_t) not in _touched11:
+                        _touched11.append(_canon11(_t))
+            _touched11.append("辽宁卫视")
+            _miss_logo11 = []
+            for _t in _touched11:
+                _ents = _by11.get(_norm11(_t), [])
+                _logos = {_logo11(_x) for _x in _ents}
+                if not _ents or _logos == {""} or len(_logos) != 1:
+                    _miss_logo11.append(_t)
+            return _synced11, _miss_logo11
         # HW11-GRPORDER-20261217 捕获 v11 动手前的分组首现序（原定版分组序），
         # 块尾按此序 regroup，绝不改变任何分组的相对首现序
         _grp_order11 = []
@@ -765,6 +831,11 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         _aall11 = [_n for (_n, _u) in _all11 if any(_url11(_x) == _u for _x in deduped)]
         print("HW11 items alive: %d/%d" % (len(_aall11), len(_all11)))
         print("HW11 zte lines removed: %d" % _zte_removed11)
+        # HW11-LOGOSYNC-20261217 块尾台标同步终检（分组/重排全部完成后再跑，
+        # 保证同台多份多线台标一致；部署日志直接可见）
+        _synced11, _miss_logo11 = _sync_logos11()
+        print("HW11 logos synced: %d entries, touched missing=%s"
+              % (_synced11, _miss_logo11))
     except Exception as _ex11:
         print("HW11 block error:", repr(_ex11))
 """
@@ -774,8 +845,8 @@ def _add_hw11(out):
     block = HW11_BLOCK.replace("_HW11_DEAD", repr(HW11_DEAD_URL)).replace("_HW11_ITEMS", repr(items))
     lines = out.splitlines(True)
     if MARK11 in out:
-        if "HW11-CCTVORDER-20261217" in out:
-            print("py: v11 cctvorder block already present, skip")
+        if "HW11-LOGOSYNC-20261217" in out:
+            print("py: v11 logosync block already present, skip")
             return out
         for i, ln in enumerate(lines):
             if MARK11 in ln and "inject" in ln:
@@ -789,7 +860,7 @@ def _add_hw11(out):
                         blk = "".join((indent + l[4:]) if l.startswith("    ") else l
                                       for l in block.splitlines(True))
                         lines[i:end] = [blk]
-                        print("py: v11 block replaced with cctvorder version")
+                        print("py: v11 block replaced with logosync version")
                         return "".join(lines)
                 print("py: v11 old block end not found, abort (no change)")
                 sys.exit(1)
@@ -928,17 +999,17 @@ def patch_py():
                                 r'\1if _num == "16" and ("4K" in _suf.upper() or "奥林匹克" in _suf): return 17.5\n'
                                 r'\1if _num == "5" and _plus: return 7', out)
         if out == src:
-            print("py: v11 cctvorder version already patched, skip")
+            print("py: v11 logosync version already patched, skip")
             return
-        shutil.copy2(PY, PY + ".bak-hd11cctv")
+        shutil.copy2(PY, PY + ".bak-hd11logosync")
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd11cctv", PY)
+            shutil.copy2(PY + ".bak-hd11logosync", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v11 cctvorder version ok")
+        print("py: upgraded to v11 logosync version ok")
         return
     if MARK10 in src:
         shutil.copy2(PY, PY + ".bak-hd11")
