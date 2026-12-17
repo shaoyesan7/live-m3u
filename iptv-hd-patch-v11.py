@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+# iptv-list 高清补丁 v11：在 v10 定版基础上并入辽宁电信华为源候选（Long1982A/lntv，
+# 2026-12-17 云影空蒙真机实测 148 台仅辽宁移动电视播不了、其余可播带回放）。
+# v11 做法：不把华为源整表加进 config（118 台地址与现表完全相同，整表加会带入
+# 双分组与死台辽宁移动电视）；只内嵌候选 26 台，在 deduped.sort(key=sort_key)
+# 之后、v10 央视重排之前按锚点注入 deduped：
+# - 升级台（丹东新闻综合、老故事）电信线插到原台第一条之前，旧线保留作备用紧跟；
+# - 9 个卫视4K 并入各自卫视台名下作第一线（同名多线，播放首选 4K，旧线备用）；丹东生活紧跟丹东新闻综合组之后，
+#   营口公共紧跟营口新闻综合、阜新教育紧跟阜新综合，辽宁两台广播放辽宁地方组末尾；
+# - 睛彩/国学/证券/百姓健康进央视数字尾部（CGTN 之前），CETV4 放央视组末尾；
+# - 嘉佳卡通进其他频道卡通台之后，聚鲨/优购物进其他频道购物台之后；
+# - 辽宁移动电视明确排除，并移除现表中同一死地址的「辽宁移动」条目；
+# - 已有台名的新增项自动跳过、地址已存在的自动跳过，重复运行不重复加。
+# 4K 全要（2026-12-17 09:13 用户真机确认比 1080P 清晰）：华为源 12 台 4K 全并入，
+# 9 个卫视4K 并入对应卫视作第一线，CCTV-4K 电信线排 CCTV4K 第一线（央视组
+# 17 之后 4K/8K 区），CCTV16-4K/欢笑剧场4K 现表已有同地址线则不重复加。
+# 辽宁卫视4K 不在华为源里（在中兴源）；2026-12-17 09:29 用户要求同样合并：
+# 按台名在 deduped 里找辽宁卫视4K 条目（与所在分组无关），取其地址作辽宁卫视
+# 第一线（台标/分组沿用辽宁卫视、原有回看参数照搬、无则不造），独立台条目移除；
+# 辽宁卫视仍辽宁地方组第一，不挪组。找不到辽宁卫视4K 则跳过不报错；幂等。
+# 市级台电信化（2026-12-17 用户拍板）：沈阳/营口新闻综合、阜新综合、丹东新闻综合
+# 电信线排第一；其余市级台华为源无对应线，保持原样。
+# 卫视组行政级别排序（2026-12-17 09:31 用户要求，只动卫视组内部，其他组不动；
+# 09:35 再改：原第三档计划单列市与第五档省级专业/其他合并为一档；
+# 09:39 再改：合并档与港澳台档交换位置，合并档为第三档、港澳台为第四档）：
+# 第一档直辖市：北京、天津、东方（上海，上海卫视同城紧跟其后）、重庆；
+# 第二档省/自治区卫视按区划代码序：河北、山西、内蒙古、辽宁（09:35 用户要求
+#   卫视组也增加辽宁卫视，与辽宁地方组第一的辽宁卫视同线两处都有，4K 线第一）、
+#   吉林、黑龙江、江苏、浙江、安徽、东南（=福建）、江西、山东、河南、湖北、
+#   湖南、广东、广西、海南、四川、贵州、云南、西藏（藏语紧跟）、陕西、甘肃、
+#   青海、宁夏、新疆（兵团紧跟其后）；
+# 第三档计划单列市+省级专业/其他合并档，按所属省区划序：蒙语（内蒙古）、
+#   延边（吉林）、山东教育、厦门（福建）、南方/珠江/大湾区/深圳（广东，
+#   同省内省级专业台在前、计划单列市深圳在后）、三沙（海南）、康巴（四川）、
+#   陕西农林/农林（陕西）、安多（青海）；大连/宁波/青岛若有同档按所属省插入；
+# 第四档港澳台及境外华语：香港、凤凰、凤凰台、澳门、澳亚、莲花、海峡、
+#   福建海峡、人间、星空。
+# 同台多线整组移动、线序不变（4K 第一线保持）；未知新台保持相对顺序排卫视组末尾。
+# v10：央视排序移到 deduped.sort(key=sort_key) 之后物理重排
+# （v9 在 unique 循环内排，被 build_playlist 末尾 sort_key 全表排序覆盖，真机未生效）。
+# （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
+# v8：只排央视组内顺序为标准央视序（1综合2财经3综艺4国际4欧洲4美洲
+# 5体育5+6电影7军事8电视剧9纪录10科教11戏曲12社会与法13新闻14少儿15音乐16奥林匹克
+# 17农业农村4K8K及数字频道），其他组不动，台标保留，备用线紧跟winner。
+# v7：只补台标不动顺序分组（winner无logo→同台候选→fanmingming台标库按名映射）。
+# v6：winner 后追加第二条线路（新旧保留），config 加高清源排第一。
+# v6：辽宁卫视（普通版，非4K）分组改辽宁地方并排组内第一；winner 台标为空时
+# 从同台候选线补台标（高清源辽宁卫视无 tvg-logo 是台标不全根因之一）。
+# v4：备用线挂存活 winner 名下，名字/分组/tvg-id 全抄存活 winner。
+# v5 根因修复：真机 v4 后央视24+央视频道32 双分组仍在——同台不同 tvg-id
+# （如 CCTV1 / CCTV-1）时两组 winner 都存活，v4 挂靠逻辑管不到。
+# v5：输出前同台归一分组映射回原框架分组（央视频道→央视、卫视频道→卫视、
+# 咪咕体育/直播→咪咕体育、辽宁频道→辽宁地方），备用线随存活组。
+# 幂等：重复运行不重复打。自动备份，语法检查失败自动回滚。
+import json, py_compile, shutil, sys, os
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "/mnt/sda4/iptv-list"
+PY = os.path.join(BASE, "iptv_list.py")
+CFG = os.path.join(BASE, "config.json")
+# v2: 固定提交号地址，绕开 jsDelivr 分支缓存（旧缓存曾给出 118 条旧表）
+HD_URL = "https://cdn.jsdelivr.net/gh/shaoyesan7/live-m3u@1342244422d29f6b5e62ff1efe4ab32dd26e2ed9/liaoning-telecom-hd.m3u"
+URL_KEYS = ("url", "address", "link", "stream", "href", "src", "playlist", "m3u")
+MARK = "# HD-BACKUP-PATCH"
+
+MARK4 = "# HD-BACKUP-PATCH-V4"
+MARK5 = "# HD-BACKUP-PATCH-V5"
+MARK6 = "# HD-BACKUP-PATCH-V6"
+MARK7 = "# HD-BACKUP-PATCH-V7"
+MARK8 = "# HD-BACKUP-PATCH-V8"
+MARK9 = "# HD-BACKUP-PATCH-V9"
+MARK9POST = "# HD-BACKUP-PATCH-V9-POST"
+MARK10 = "# HD-BACKUP-PATCH-V10"
+MARK11 = "# HD-BACKUP-PATCH-V11"
+OLD_GROUP_BLOCK = """        # HD-BACKUP-PATCH-V5 normalize duplicate groups to canonical framework groups
+        for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
+            _gv = e.get(_gk)
+            if isinstance(_gv, str) and _gv:
+                _g2 = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                _g2 = {"央视频道": "央视", "卫视频道": "卫视",
+                       "咪咕体育/直播": "咪咕体育", "辽宁频道": "辽宁地方"}.get(_g2, _g2)
+                if _g2 != _gv:
+                    e[_gk] = _g2
+"""
+OLD_LOGO_BLOCK =  """        # HD-BACKUP-PATCH-V6 fill winner logo from same-channel candidates
+        _lks = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        _logo = next((winner.get(_lk) for _lk in _lks if winner.get(_lk)), None)
+        if not _logo:
+            _logo = next((_x.get(_lk) for _x in es for _lk in _lks if _x.get(_lk)), None)
+        if _logo:
+            _lset = False
+            for _lk in _lks:
+                if _lk in winner:
+                    if not winner[_lk]:
+                        winner[_lk] = _logo
+                    _lset = True
+            if not _lset:
+                winner["tvg_logo"] = _logo
+"""
+LOGO_BLOCK = """        # HD-BACKUP-PATCH-V7 fill winner logo: candidates, then logo library by name
+        _lks = ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon")
+        _logo = next((winner.get(_lk) for _lk in _lks if winner.get(_lk)), None)
+        if not _logo:
+            _logo = next((_x.get(_lk) for _x in es for _lk in _lks if _x.get(_lk)), None)
+        if not _logo:
+            import re as _re, urllib.parse as _up
+            _raw = ""
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel", "tvg_id", "tvg-id"):
+                _nv = winner.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    _raw = _nv.strip()
+                    break
+            _nm = _raw.lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+            _nm = _re.sub(r"[\\s\\-_]+", "", _nm)
+            _nm = _re.sub(r"(高清|标清|HD|hd)$", "", _nm)
+            _nm = {"辽宁影视剧": "辽宁影视", "辽宁教育青少": "辽宁青少",
+                   "辽宁教育": "辽宁青少", "辽宁卫视4K": "辽宁卫视"}.get(_nm, _nm)
+            _m = _re.match(r"(?i)CCTV(\\d+\\+?|4K|8K|3D)$", _nm)
+            if _m:
+                _nm = "CCTV" + _m.group(1).upper()
+            elif _nm.upper().startswith("CCTV"):
+                _nm = _nm[4:]
+            if _nm:
+                _logo = "https://live.fanmingming.cn/tv/" + _up.quote(_nm) + ".png"
+        if _logo:
+            _lset = False
+            for _lk in _lks:
+                if _lk in winner:
+                    if not winner[_lk]:
+                        winner[_lk] = _logo
+                    _lset = True
+            if not _lset:
+                winner["tvg_logo"] = _logo
+"""
+GROUP_BLOCK = """        # HD-BACKUP-PATCH-V6 normalize groups; Liaoning satellite -> local group, first
+        _gkeys = ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")
+        for _gk in _gkeys:
+            _gv = e.get(_gk)
+            if isinstance(_gv, str) and _gv:
+                _g2 = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                _g2 = {"央视频道": "央视", "卫视频道": "卫视",
+                       "咪咕体育/直播": "咪咕体育", "辽宁频道": "辽宁地方"}.get(_g2, _g2)
+                if _g2 != _gv:
+                    e[_gk] = _g2
+        def _hd_nm(_x):
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel"):
+                _nv = _x.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    return _nv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+            return ""
+        def _hd_grp(_x):
+            for _gk in _gkeys:
+                if isinstance(_x.get(_gk), str) and _x[_gk]:
+                    return _x[_gk]
+            return ""
+        if _hd_nm(e) == "辽宁卫视":
+            _gset = False
+            for _gk in _gkeys:
+                if _gk in e:
+                    e[_gk] = "辽宁地方"
+                    _gset = True
+            if not _gset:
+                e["group"] = "辽宁地方"
+            _lp = [_x.get("_pos", 0) for _x in unique if _hd_grp(_x) == "辽宁地方"]
+            if _lp:
+                e["_pos"] = min(_lp) - 0.1
+        elif _hd_grp(e) == "辽宁地方" and not any(_hd_grp(_x) == "辽宁地方" and _hd_nm(_x) != "辽宁卫视" for _x in unique):
+            _sat = [_x for _x in unique if _hd_nm(_x) == "辽宁卫视"]
+            for _x in _sat:
+                _x["_pos"] = e.get("_pos", 0) - (0.09 if _x.get("_backup") else 0.1)
+            if _sat:
+                unique[:] = [_x for _x in unique if _x not in _sat] + _sat
+"""
+
+CCTV_BLOCK_V8 = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standard order
+        if _hd_grp(e) == "央视" and not e.get("_backup"):
+            import re as _re8
+            def _hd_rank8(_x):
+                _n = _re8.sub(r"[\\s\\-_]+", "", _hd_nm(_x))
+                _n = _re8.sub(r"(高清|标清|HD|hd)$", "", _n)
+                _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
+                          "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
+                          "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
+                          "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
+                          "文化精品": 34, "央视台球": 35, "书画": 36,
+                          "收藏天下": 37, "中学生": 38, "老故事": 39,
+                          "女性": 28, "地理": 29}
+                _mk = _re8.match(r"(?i)CCTV(4K|8K)$", _n)
+                if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
+                _m = _re8.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+                if _m:
+                    _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
+                    if _num == "4":
+                        if "欧洲" in _suf: return 4
+                        if "美洲" in _suf: return 5
+                        return 3
+                    if _num == "5" and _plus: return 7
+                    _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
+                             "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
+                             "13": 15, "14": 16, "15": 17, "16": 18, "17": 19}
+                    if _num in _base: return _base[_num]
+                    return 40
+                _tail = _re8.sub(r"(?i)^CCTV", "", _n)
+                _tail = _re8.sub(r"^央视", "", _tail)
+                for _k, _v in _named.items():
+                    if _tail == _k or _tail.startswith(_k): return _v
+                _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
+                          "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
+                          "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
+                          "戏曲": 13, "社会与法": 14, "新闻": 15, "少儿": 16,
+                          "音乐": 17, "奥林匹克": 18, "农业农村": 19}
+                for _k, _v in _alias.items():
+                    if _tail == _k or _tail.startswith(_k): return _v
+                return 40
+            _cctv = [_x for _x in unique if _hd_grp(_x) == "央视"]
+            for _x in _cctv + [e]:
+                _x.setdefault("_pos0", _x.get("_pos", 0))
+            _base8 = min(_x["_pos0"] for _x in _cctv + [e])
+            for _x in _cctv + [e]:
+                if _x.get("_backup"):
+                    _x["_pos"] = _base8 + _hd_rank8(_x) * 0.01 + 0.001
+                else:
+                    _x["_pos"] = _base8 + _hd_rank8(_x) * 0.01 + min(_x["_pos0"] - _base8, 900) * 0.000001
+"""
+
+CCTV_BLOCK = """        # HD-BACKUP-PATCH-V9 physically reorder CCTV subsequence in unique + permute _pos slots
+        def _hd9_grp(_x):
+            for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre"):
+                _gv = _x.get(_gk)
+                if isinstance(_gv, str) and _gv.strip():
+                    _g = _gv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                    return {"央视频道": "央视"}.get(_g, _g)
+            return ""
+        def _hd9_rank1(_n):
+            import re as _re9
+            _n = _re9.sub(r"[\\s\\-_]+", "", str(_n))
+            _n = _re9.sub(r"(高清|标清|HD|hd)$", "", _n)
+            _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
+                      "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
+                      "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
+                      "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
+                      "文化精品": 34, "央视台球": 35, "书画": 36,
+                      "收藏天下": 37, "中学生": 38, "老故事": 39}
+            _mk = _re9.match(r"(?i)CCTV(4K|8K)$", _n)
+            if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
+            _m = _re9.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
+            if _m:
+                _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
+                if _num == "4":
+                    if "欧洲" in _suf: return 4
+                    if "美洲" in _suf: return 5
+                    return 3
+                if _num == "5" and _plus: return 7
+                _base = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
+                         "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
+                         "13": 15, "14": 16, "15": 17, "16": 18, "17": 19}
+                if _num in _base: return _base[_num]
+                return 40
+            _tail = _re9.sub(r"(?i)^CCTV", "", _n)
+            _tail = _re9.sub(r"^央视", "", _tail)
+            for _k, _v in _named.items():
+                if _tail == _k or _tail.startswith(_k): return _v
+            _alias = {"综合": 0, "财经": 1, "综艺": 2, "国际": 3, "欧洲": 4,
+                      "美洲": 5, "体育": 6, "电影": 8, "军事": 9,
+                      "国防军事": 9, "电视剧": 10, "纪录": 11, "科教": 12,
+                      "戏曲": 13, "社会与法": 14, "新闻": 15, "少儿": 16,
+                      "音乐": 17, "奥林匹克": 18, "农业农村": 19}
+            for _k, _v in _alias.items():
+                if _tail == _k or _tail.startswith(_k): return _v
+            return 40
+        def _hd9_rank(_x):
+            _best = 40
+            for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel", "tvg_id", "tvg-id"):
+                _nv = _x.get(_nk)
+                if isinstance(_nv, str) and _nv.strip():
+                    _r = _hd9_rank1(_nv.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip())
+                    if _r < _best: _best = _r
+            return _best
+        def _hd9_sort(_lst, _extra=None):
+            _slots = [_i for _i, _x in enumerate(_lst) if _hd9_grp(_x) == "央视"]
+            if _slots:
+                _ents = [_lst[_i] for _i in _slots]
+                _order = sorted(range(len(_ents)), key=lambda _j: (_hd9_rank(_ents[_j]), 1 if _ents[_j].get("_backup") else 0, _j))
+                for _i, _j in zip(_slots, _order):
+                    _lst[_i] = _ents[_j]
+            _all = [_x for _x in _lst if _hd9_grp(_x) == "央视"]
+            if _extra is not None and _hd9_grp(_extra) == "央视" and all(_extra is not _x for _x in _all):
+                _all = _all + [_extra]
+            if len(_all) > 1 and all(isinstance(_x.get("_pos"), (int, float)) for _x in _all):
+                _poss = sorted(_x["_pos"] for _x in _all)
+                _byrank = sorted(_all, key=lambda _x: (_hd9_rank(_x), 1 if _x.get("_backup") else 0))
+                for _x, _p in zip(_byrank, _poss):
+                    _x["_pos"] = _p
+        _hd9_sort(unique, e)
+"""
+POST_BLOCK = """    # HD-BACKUP-PATCH-V9-POST final CCTV reorder after unique loop
+    try:
+        _hd9_sort(unique)
+    except Exception:
+        pass
+"""
+
+POST_SORT_BLOCK = """    # HD-BACKUP-PATCH-V10 final CCTV reorder AFTER deduped.sort(key=sort_key)
+    try:
+        _hd9_sort(deduped)
+    except Exception:
+        pass
+"""
+
+HW11_EXTRA_UPGRADES = True  # 市级台电信化已启用（2026-12-17 用户拍板）
+HW11_DEAD_URL = 'http://10.255.128.136/PLTV/88888888/224/3221226257/10000100000000060000000000801415_0.smil/index.m3u8?fmt=ts2hls'
+HW11_DATA = [('CCTV-4K超高清', '央视', 'upgrade', 'CCTV4K', 'http://10.255.128.136/PLTV/88888888/224/3221226293/10000100000000060000000001081237_0.smil/index.m3u8?fmt=ts2hls'), ('CCTV16-4K奥林匹克频道', '央视', 'upgrade', 'CCTV-16 4K奥林匹克', 'http://10.255.128.136/PLTV/88888888/224/3221226219/10000100000000060000000000712172_0.smil/index.m3u8?fmt=ts2hls'), ('欢笑剧场4K', '其他频道', 'upgrade', '4K欢笑剧场', 'http://10.255.128.136/PLTV/88888888/224/3221226186/10000100000000060000000000602976_0.smil/index.m3u8?fmt=ts2hls'), ('丹东新闻综合', '辽宁地方', 'upgrade', '', 'http://10.255.128.136/PLTV/88888888/224/3221225840/10000100000000060000000000411750_0.smil/index.m3u8?fmt=ts2hls'), ('老故事', '央视', 'upgrade', 'CCTV老故事', 'http://10.255.128.136/PLTV/88888888/224/3221226187/10000100000000060000000000635100_0.smil/index.m3u8?fmt=ts2hls'), ('四川卫视4K', '卫视', 'upgrade', '四川卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226294/372318963.smil/index.m3u8?fmt=ts2hls'), ('北京卫视4K', '卫视', 'upgrade', '北京卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226331/371683288.smil/index.m3u8?fmt=ts2hls'), ('广东卫视4K', '卫视', 'upgrade', '广东卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226328/371885099.smil/index.m3u8?fmt=ts2hls'), ('深圳卫视4K', '卫视', 'upgrade', '深圳卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226335/371885042.smil/index.m3u8?fmt=ts2hls'), ('湖南卫视4K', '卫视', 'upgrade', '湖南卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226340/372319159.smil/index.m3u8?fmt=ts2hls'), ('江苏卫视4K', '卫视', 'upgrade', '江苏卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226305/372319109.smil/index.m3u8?fmt=ts2hls'), ('东方卫视4K', '卫视', 'upgrade', '东方卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226309/372319186.smil/index.m3u8?fmt=ts2hls'), ('浙江卫视4K', '卫视', 'upgrade', '浙江卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226336/372319077.smil/index.m3u8?fmt=ts2hls'), ('山东卫视4K', '卫视', 'upgrade', '山东卫视', 'http://10.255.128.136/PLTV/88888888/224/3221226332/372318986.smil/index.m3u8?fmt=ts2hls'), ('丹东生活', '辽宁地方', 'new', '丹东新闻综合', 'http://10.255.128.136/PLTV/88888888/224/3221225839/10000100000000060000000000411751_0.smil/index.m3u8?fmt=ts2hls'), ('营口公共', '辽宁地方', 'new', '营口新闻综合', 'http://10.255.128.136/PLTV/88888888/224/3221225855/10000100000000060000000000500392_0.smil/index.m3u8?fmt=ts2hls'), ('阜新教育', '辽宁地方', 'new', '阜新综合', 'http://10.255.128.136/PLTV/88888888/224/3221226308/10000100000000060000000001081209_0.smil/index.m3u8?fmt=ts2hls'), ('辽宁(之声)综合广播', '辽宁地方', 'new', '@group-end', 'http://10.255.128.136/PLTV/88888888/224/3221226227/10000100000000060000000000713346_0.smil/index.m3u8?fmt=ts2hls'), ('辽宁交通广播', '辽宁地方', 'new', '@group-end', 'http://10.255.128.136/PLTV/88888888/224/3221226262/10000100000000060000000000801431_0.smil/index.m3u8?fmt=ts2hls'), ('睛彩竞技', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226300/10000100000000060000000001081178_0.smil/index.m3u8?fmt=ts2hls?fmt=ts2hls'), ('睛彩青少', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226319/10000100000000060000000001081183_0.smil/index.m3u8?fmt=ts2hls?fmt=ts2hls'), ('睛彩篮球', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226285/10000100000000060000000001081181_0.smil/index.m3u8?fmt=ts2hls?fmt=ts2hls'), ('国学频道', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226189/10000100000000060000000000635098_0.smil/index.m3u8?fmt=ts2hls'), ('证券服务', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226242/10000100000000060000000000801337_0.smil/index.m3u8?fmt=ts2hls'), ('百姓健康', '央视', 'new', '@cctv-tail', 'http://10.255.128.136/PLTV/88888888/224/3221226283/10000100000000060000000000801403_0.smil/index.m3u8?fmt=ts2hls'), ('CETV4', '央视', 'new', '@cctv-end', 'http://10.255.128.136/PLTV/88888888/224/3221226256/10000100000000060000000000801381_0.smil/index.m3u8?fmt=ts2hls'), ('嘉佳卡通', '其他频道', 'new', '@after-contains:卡通', 'http://10.255.128.136/PLTV/88888888/224/3221225736/10000100000000060000000000000273_0.smil/index.m3u8?fmt=ts2hls'), ('聚鲨环球精选', '其他频道', 'new', '@after-contains:购物', 'http://10.255.128.136/PLTV/88888888/224/3221226250/10000100000000060000000000801407_0.smil/index.m3u8?fmt=ts2hls'), ('优购物', '其他频道', 'new', '@after-contains:购物', 'http://10.255.128.136/PLTV/88888888/224/3221226296/10000100000000060000000001081155_0.smil/index.m3u8?fmt=ts2hls')]
+HW11_EXTRA = [('沈阳新闻综合', '辽宁地方', 'upgrade', '', 'http://10.255.128.136/PLTV/88888888/224/3221225786/10000100000000060000000000000323_0.smil/index.m3u8?fmt=ts2hls'), ('营口新闻综合', '辽宁地方', 'upgrade', '', 'http://10.255.128.136/PLTV/88888888/224/3221225856/10000100000000060000000000500390_0.smil/index.m3u8?fmt=ts2hls'), ('阜新综合', '辽宁地方', 'upgrade', '', 'http://10.255.128.136/PLTV/88888888/224/3221226312/10000100000000060000000001081218_0.smil/index.m3u8?fmt=ts2hls')]
+HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candidates after deduped.sort
+    try:
+        import re as _re11, urllib.parse as _up11
+        _gkeys11 = ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")
+        _nkeys11 = ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel")
+        _ukeys11 = ("url", "address", "link", "stream")
+        _alias11 = {"央视频道": "央视", "卫视频道": "卫视", "辽宁频道": "辽宁地方", "其他": "其他频道"}
+        def _nm11(_x):
+            for _k in _nkeys11 + ("tvg_id", "tvg-id"):
+                _v = _x.get(_k)
+                if isinstance(_v, str) and _v.strip():
+                    return _v.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+            return ""
+        def _grp11(_x):
+            for _k in _gkeys11:
+                _v = _x.get(_k)
+                if isinstance(_v, str) and _v.strip():
+                    _g = _v.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                    return _alias11.get(_g, _g)
+            return ""
+        def _url11(_x):
+            for _k in _ukeys11:
+                if _x.get(_k):
+                    return _x[_k]
+            return ""
+        def _norm11(_s):
+            return _re11.sub(r"[\\s\\-_()（）]+", "", str(_s)).upper()
+        # 移除死台辽宁移动电视同一地址的现表条目
+        deduped[:] = [_x for _x in deduped if _url11(_x) != _HW11_DEAD]
+        # 辽宁卫视4K 合并进辽宁卫视作第一线（同其他卫视4K），独立台移除，不挪组
+        def _is11(_x, _target):
+            return any(isinstance(_x.get(_k), str) and _norm11(_x[_k].strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()) == _norm11(_target)
+                       for _k in _nkeys11)
+        _ln4k = [_x for _x in deduped if _is11(_x, "辽宁卫视4K")]
+        _ln = [_x for _x in deduped if _is11(_x, "辽宁卫视") and not _is11(_x, "辽宁卫视4K")]
+        if _ln4k and _ln:
+            _u4k = _url11(_ln4k[0])
+            if _u4k and not any(_url11(_x) == _u4k for _x in _ln):
+                _e = dict(_ln[0])
+                for _k in _ukeys11:
+                    if _k in _e:
+                        _e[_k] = _u4k
+                if not any(_k in _e for _k in _ukeys11):
+                    _e["url"] = _u4k
+                for _k in ("catchup", "catchup_source", "catchup-source"):
+                    if _ln4k[0].get(_k):
+                        _e[_k] = _ln4k[0][_k]
+                    else:
+                        _e.pop(_k, None)
+                _e["_backup"] = False
+                if "_telecom" in _e:
+                    _e["_telecom"] = bool(_ln4k[0].get("_telecom"))
+                for _x in _ln:
+                    _x["_backup"] = True
+                _e["_pos"] = _ln[0].get("_pos", 0) - 0.001
+                deduped.insert(deduped.index(_ln[0]), _e)
+            deduped[:] = [_x for _x in deduped if not _is11(_x, "辽宁卫视4K")]
+        for _name, _grp, _kind, _anchor, _url in _HW11_ITEMS:
+            if any(_url11(_x) == _url for _x in deduped):
+                continue
+            _same = [_x for _x in deduped if _norm11(_nm11(_x)) == _norm11(_anchor or _name)]
+            if _kind == "new" and any(_norm11(_nm11(_x)) == _norm11(_name) for _x in deduped):
+                continue
+            if _kind == "upgrade" and _same and "PLTV" in _url11(_same[0]) and not _name.endswith("4K"):
+                continue  # 第一线已是电信线，不重复加
+            _tmpl = None
+            if _kind == "upgrade" and _same:
+                _tmpl = _same[0]
+            else:
+                _tmpl = next((_x for _x in deduped if _grp11(_x) == _grp), None)
+            if _tmpl is None:
+                continue
+            _e = dict(_tmpl)
+            if _kind == "new":
+                for _k in _nkeys11:
+                    if _k in _e:
+                        _e[_k] = _name
+                if not any(_k in _e for _k in _nkeys11):
+                    _e["name"] = _name
+                for _k in ("tvg_id", "tvg-id"):
+                    if _k in _e:
+                        _e[_k] = _name
+                _logo_nm = _re11.sub(r"4K$", "", _name)
+                _logo_nm = {"辽宁(之声)综合广播": "辽宁之声"}.get(_name, _logo_nm)
+                _logo = "https://live.fanmingming.cn/tv/" + _up11.quote(_logo_nm) + ".png"
+                _lset = False
+                for _k in ("tvg_logo", "tvg-logo", "logo", "icon", "tvg_icon"):
+                    if _k in _e:
+                        _e[_k] = _logo
+                        _lset = True
+                if not _lset:
+                    _e["tvg_logo"] = _logo
+            for _k in _ukeys11:
+                if _k in _e:
+                    _e[_k] = _url
+            if not any(_k in _e for _k in _ukeys11):
+                _e["url"] = _url
+            _e["catchup"] = "default"
+            _cs = _url + "&playseek={(b)yyyyMMddHHmmss}-{(e)yyyyMMddHHmmss}"
+            _e["catchup_source"] = _cs
+            if "catchup-source" in _e:
+                _e["catchup-source"] = _cs
+            _e["_backup"] = False
+            if "_telecom" in _e:
+                _e["_telecom"] = True
+            if _kind == "upgrade" and _same:
+                _idx = deduped.index(_same[0])
+                for _x in _same:
+                    _x["_backup"] = True
+                _e["_pos"] = _same[0].get("_pos", 0) - 0.001
+                deduped.insert(_idx, _e)
+                continue
+            _idx = None
+            if _anchor == "@group-end" or _anchor == "@cctv-end":
+                _gi = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == _grp]
+                _idx = (_gi[-1] + 1) if _gi else len(deduped)
+            elif _anchor == "@cctv-tail":
+                _cg = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "央视" and _nm11(_x).upper().startswith("CGTN")]
+                if _cg:
+                    _idx = _cg[0]
+                else:
+                    _gi = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "央视"]
+                    _idx = (_gi[-1] + 1) if _gi else len(deduped)
+            elif _anchor.startswith("@after-contains:"):
+                _kw = _anchor.split(":", 1)[1]
+                _ci = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == _grp and _kw in _nm11(_x)]
+                if _ci:
+                    _idx = _ci[-1] + 1
+                else:
+                    _gi = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == _grp]
+                    _idx = (_gi[-1] + 1) if _gi else len(deduped)
+            elif _same:
+                _idx = deduped.index(_same[-1]) + 1
+            else:
+                _gi = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == _grp]
+                _idx = (_gi[-1] + 1) if _gi else len(deduped)
+            _ref = deduped[min(_idx, len(deduped) - 1)] if deduped else {}
+            _e["_pos"] = _ref.get("_pos", 0) - 0.0005
+            deduped.insert(_idx, _e)
+        # 卫视组增加辽宁卫视（2026-12-17 09:35 用户要求）：克隆辽宁地方组
+        # 辽宁卫视全部线路（4K 第一、电信高清第二、旧线备用，回看参数照搬），
+        # 只改分组为卫视组，地方组第一的辽宁卫视保留不动，两处都有；
+        # 幂等靠卫视组内已有辽宁卫视条目判断，不因地址已存在而跳过。
+        _ln_local11 = [_x for _x in deduped if _is11(_x, "辽宁卫视") and _grp11(_x) == "辽宁地方"]
+        _ln_sat11 = [_x for _x in deduped if _is11(_x, "辽宁卫视") and _grp11(_x) == "卫视"]
+        if _ln_local11 and not _ln_sat11:
+            _sat_tmpl11 = next((_x for _x in deduped if _grp11(_x) == "卫视"), None)
+            if _sat_tmpl11 is not None:
+                _gval11 = next((_sat_tmpl11[_k] for _k in _gkeys11
+                                if isinstance(_sat_tmpl11.get(_k), str) and _sat_tmpl11[_k].strip()),
+                               "卫视频道")
+                _clones11 = []
+                for _x in _ln_local11:
+                    _e = dict(_x)
+                    for _k in _gkeys11:
+                        if _k in _e:
+                            _e[_k] = _gval11
+                    if not any(_k in _e for _k in _gkeys11):
+                        _e["group"] = _gval11
+                    _clones11.append(_e)
+                _sat_idx11 = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "卫视"]
+                _ins11 = (_sat_idx11[-1] + 1) if _sat_idx11 else len(deduped)
+                deduped[_ins11:_ins11] = _clones11
+        # 卫视组按行政级别稳定重排（只动卫视组内部槽位，其他组顺序不动；
+        # 同台多线整组移动、线序不变，未知新台保持相对顺序排组末尾；幂等）
+        _sat_order11 = [
+            # 第一档 直辖市（上海卫视同城紧跟东方卫视后）
+            "北京卫视", "天津卫视", "东方卫视", "上海卫视", "重庆卫视",
+            # 第二档 省/自治区卫视按区划代码序（东南=福建；西藏藏语、兵团紧跟本省区后）
+            "河北卫视", "山西卫视", "内蒙古卫视", "辽宁卫视", "吉林卫视", "黑龙江卫视",
+            "江苏卫视", "浙江卫视", "安徽卫视", "东南卫视", "江西卫视", "山东卫视",
+            "河南卫视", "湖北卫视", "湖南卫视", "广东卫视", "广西卫视", "海南卫视",
+            "四川卫视", "贵州卫视", "云南卫视", "西藏卫视", "西藏卫视藏语", "陕西卫视",
+            "甘肃卫视", "青海卫视", "宁夏卫视", "新疆卫视", "兵团卫视",
+            # 第三档 计划单列市+省级专业/其他合并档，按所属省区划序
+            # （广东同省内省级专业台南方/珠江/大湾区在前、计划单列市深圳在后；
+            #   大连/宁波/青岛若有按所属省区划序插入同档）
+            "蒙语卫视", "大连卫视", "延边卫视", "宁波卫视", "山东教育卫视", "青岛卫视",
+            "厦门卫视", "南方卫视", "珠江卫视", "大湾区卫视", "深圳卫视",
+            "三沙卫视", "康巴卫视", "陕西农林卫视", "农林卫视", "安多卫视",
+            # 第四档 港澳台及境外华语（2026-12-17 09:39 用户要求与合并档交换位置）
+            "香港卫视", "凤凰卫视", "凤凰卫视台", "澳门卫视", "澳亚卫视", "莲花卫视",
+            "海峡卫视", "福建海峡卫视", "人间卫视", "星空卫视",
+        ]
+        _sat_rank11 = {_norm11(_n): _i for _i, _n in enumerate(_sat_order11)}
+        _sat_alias11 = {"福建卫视": "东南卫视", "西藏藏语卫视": "西藏卫视藏语",
+                        "山东教育": "山东教育卫视", "香港台": "香港卫视",
+                        "澳门台": "澳门卫视", "凤凰台": "凤凰卫视台", "上视": "上海卫视"}
+        for _a, _b in _sat_alias11.items():
+            _sat_rank11[_norm11(_a)] = _sat_rank11[_norm11(_b)]
+        def _sat_key11(_x):
+            for _k in _nkeys11:
+                _v = _x.get(_k)
+                if isinstance(_v, str) and _v.strip():
+                    _n = _v.strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()
+                    _n = _re11.sub(r"(高清|标清|HD|hd)$", "", _n)
+                    if _norm11(_n) in _sat_rank11:
+                        return _sat_rank11[_norm11(_n)]
+            return len(_sat_order11)
+        _slots11 = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "卫视"]
+        if _slots11:
+            _ents11 = [deduped[_i] for _i in _slots11]
+            _first11 = {}
+            for _j, _x in enumerate(_ents11):
+                _first11.setdefault(_norm11(_nm11(_x)), _j)
+            _ord11 = sorted(range(len(_ents11)),
+                            key=lambda _j: (_sat_key11(_ents11[_j]),
+                                            _first11.get(_norm11(_nm11(_ents11[_j])), _j), _j))
+            for _i, _j in zip(_slots11, _ord11):
+                deduped[_i] = _ents11[_j]
+            _sat11 = [deduped[_i] for _i in _slots11]
+            if all(isinstance(_x.get("_pos"), (int, float)) for _x in _sat11):
+                for _x, _p in zip(_sat11, sorted(_x["_pos"] for _x in _sat11)):
+                    _x["_pos"] = _p
+    except Exception:
+        pass
+"""
+
+def _add_hw11(out):
+    if MARK11 in out:
+        return out
+    items = HW11_DATA + (HW11_EXTRA if HW11_EXTRA_UPGRADES else [])
+    block = HW11_BLOCK.replace("_HW11_DEAD", repr(HW11_DEAD_URL)).replace("_HW11_ITEMS", repr(items))
+    lines = out.splitlines(True)
+    for i, ln in enumerate(lines):
+        if ln.strip() == "deduped.sort(key=sort_key)":
+            indent = ln[:len(ln) - len(ln.lstrip(" "))]
+            blk = "".join((indent + l[4:]) if l.startswith("    ") else l
+                          for l in block.splitlines(True))
+            lines.insert(i + 1, blk)
+            print("py: v11 Huawei candidates block inserted")
+            return "".join(lines)
+    print("py: deduped.sort anchor not found, abort (no change)")
+    sys.exit(1)
+
+def _add_post_sort(out):
+    if MARK10 in out:
+        return out
+    lines = out.splitlines(True)
+    for i, ln in enumerate(lines):
+        if ln.strip() == "deduped.sort(key=sort_key)":
+            indent = ln[:len(ln) - len(ln.lstrip(" "))]
+            block = "".join((indent + l[4:]) if l.startswith("    ") else l
+                            for l in POST_SORT_BLOCK.splitlines(True))
+            lines.insert(i + 1, block)
+            print("py: v10 post-sort CCTV reorder inserted")
+            return "".join(lines)
+    print("py: deduped.sort anchor not found, abort (no change)")
+    sys.exit(1)
+
+def _add_post(out):
+    if MARK9POST in out:
+        return out
+    lines = out.splitlines(True)
+    anchor = '        kid = norm_name(e["tvg_id"])'
+    idx = None
+    for i, ln in enumerate(lines):
+        if ln.rstrip("\n") == anchor:
+            idx = i
+            break
+    if idx is None:
+        print("py: post-loop anchor not found, in-loop reorder only")
+        return out
+    for j in range(idx + 1, len(lines)):
+        ln = lines[j]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        indent = len(ln) - len(ln.lstrip(" "))
+        if indent <= 4:
+            if ln.strip().startswith(("else:", "except", "finally:")):
+                print("py: post-loop anchor unsafe, in-loop reorder only")
+                return out
+            lines.insert(j, POST_BLOCK)
+            print("py: post-loop CCTV reorder inserted")
+            return "".join(lines)
+    print("py: post-loop anchor not found, in-loop reorder only")
+    return out
+
+
+OLD_BYPASS = ('        if e.get("_backup"):  # HD-BACKUP-PATCH bypass tvg-id unique\n'
+              '            unique.append(e)\n'
+              '            continue\n')
+NEW_BYPASS = """        if e.get("_backup"):  # HD-BACKUP-PATCH-V4 attach to surviving winner
+            _kid = norm_name(e["tvg_id"])
+            _surv = None
+            for _x in reversed(unique):
+                if _x.get("_backup"):
+                    continue
+                if _x.get("tvg_id") == e.get("tvg_id") or norm_name(_x.get("tvg_id", "")) == _kid:
+                    _surv = _x
+                    break
+            if _surv is not None:
+                _keep = {k: e[k] for k in ("url", "address", "link", "stream",
+                          "catchup", "catchup_source", "catchup-source",
+                          "_backup", "_pos", "_winner_url") if k in e}
+                _wu = _keep.pop("_winner_url", None)
+                _uk2 = next((k for k in ("url", "address", "link", "stream") if _keep.get(k)), "url")
+                if _wu and _wu != _surv.get(_uk2) and all(_x.get(_uk2) != _wu for _x in unique):
+                    _hd = dict(_surv)
+                    _hd[_uk2] = _wu
+                    _hd["_backup"] = True
+                    _hd["_pos"] = _surv.get("_pos", 0) + 0.005
+                    unique.append(_hd)
+                e.clear()
+                e.update(_surv)
+                e.update(_keep)
+                # HD-BACKUP-PATCH-V6 satellite backup right after winner (group-first)
+                _snm = ""
+                for _nk in ("name", "title", "tvg_name", "tvg-name", "channel_name", "channel"):
+                    _nv = _surv.get(_nk)
+                    if isinstance(_nv, str) and _nv.strip():
+                        _snm = _nv.strip().lstrip("\u2618\ufe0f\U0001f4fa\u2b50\U0001f525\u2728 ").strip()
+                        break
+                if _snm == "辽宁卫视":
+                    e["_pos"] = _surv.get("_pos", 0) + 0.01
+                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):
+                    e["_pos"] = _surv.get("_pos", 0) + 0.001
+                unique.append(e)
+            continue
+"""
+
+BACKUP_BLOCK = '''        deduped.append(winner)
+''' + LOGO_BLOCK + '''        # HD-BACKUP-PATCH: keep runner-up line (old SD) right after winner (HD first)
+        _uk = next((k for k in ("url", "address", "link", "stream") if winner.get(k)), "url")
+        _cands = sorted(
+            [x for x in es if x.get(_uk) and x.get(_uk) != winner.get(_uk)],
+            key=lambda x: (0 if x.get("_telecom") else 1,
+                           0 if x.get("matched") else 1,
+                           x.get("_pos", 0)))
+        if _cands:
+            _bak = dict(winner)
+            _bak[_uk] = _cands[0].get(_uk)
+            for _k in ("catchup", "catchup_source", "catchup-source"):
+                if _cands[0].get(_k):
+                    _bak[_k] = _cands[0][_k]
+            _bak["_backup"] = True
+            _bak["_winner_url"] = winner.get(_uk)
+            _bak["_pos"] = winner.get("_pos", 0) + 0.5
+            deduped.append(_bak)
+'''
+
+def patch_py():
+    src = open(PY, encoding="utf-8").read()
+    if MARK11 in src:
+        print("py: v11 already patched, skip")
+        return
+    if MARK10 in src:
+        shutil.copy2(PY, PY + ".bak-hd11")
+        out = _add_hw11(src)
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 ok")
+        return
+    if MARK9 in src:
+        shutil.copy2(PY, PY + ".bak-hd11")
+        out = _add_hw11(_add_post_sort(src))
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 ok")
+        return
+    if MARK8 in src:
+        anchor2 = '        kid = norm_name(e["tvg_id"])'
+        if anchor2 not in src:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd11")
+        if CCTV_BLOCK_V8 in src:
+            out = src.replace(CCTV_BLOCK_V8, CCTV_BLOCK, 1)
+        else:
+            out = src.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+        out = _add_hw11(_add_post_sort(_add_post(out)))
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 ok")
+        return
+    if MARK7 in src:
+        anchor2 = '        kid = norm_name(e["tvg_id"])'
+        if anchor2 not in src:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd11")
+        out = src
+        _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
+        _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
+        if _sat_old in out and "央视\" for _gk" not in out:
+            out = out.replace(_sat_old, _sat_new, 1)
+        out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+        out = _add_hw11(_add_post_sort(_add_post(out)))
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 ok")
+        return
+    if MARK6 in src:
+        if OLD_LOGO_BLOCK.strip() not in src:
+            print("py: v6 logo block mismatch, abort (no change)")
+            sys.exit(1)
+        shutil.copy2(PY, PY + ".bak-hd11")
+        out = src.replace(OLD_LOGO_BLOCK.strip(), LOGO_BLOCK.strip(), 1)
+        _a2 = '        kid = norm_name(e["tvg_id"])'
+        if _a2 not in out:
+            print("py: anchor not found, abort (no change)")
+            sys.exit(1)
+        _sat_old = '                if _snm == "辽宁卫视":\n                    e["_pos"] = _surv.get("_pos", 0) + 0.01\n'
+        _sat_new = _sat_old + '                elif any(_surv.get(_gk) == "央视" for _gk in ("group", "group_title", "group-title", "groupTitle", "group_name", "groupname", "category", "genre")):\n                    e["_pos"] = _surv.get("_pos", 0) + 0.001\n'
+        if _sat_old in out:
+            out = out.replace(_sat_old, _sat_new, 1)
+        out = out.replace(_a2, CCTV_BLOCK + _a2, 1)
+        out = _add_hw11(_add_post_sort(_add_post(out)))
+        open(PY, "w", encoding="utf-8").write(out)
+        try:
+            py_compile.compile(PY, doraise=True)
+        except Exception as ex:
+            shutil.copy2(PY + ".bak-hd11", PY)
+            print("py: syntax check failed, rolled back:", ex)
+            sys.exit(1)
+        print("py: upgraded to v11 ok")
+        return
+    anchor1 = "        deduped.append(winner)\n"
+    anchor2 = '        kid = norm_name(e["tvg_id"])'
+    if anchor2 not in src:
+        print("py: anchor not found, abort (no change)")
+        sys.exit(1)
+    if MARK not in src and anchor1 not in src:
+        print("py: anchor not found, abort (no change)")
+        sys.exit(1)
+    if MARK in src and MARK4 not in src and OLD_BYPASS not in src:
+        print("py: old bypass not found, abort (no change)")
+        sys.exit(1)
+    shutil.copy2(PY, PY + ".bak-hd11")
+    out = src
+    if MARK not in out:
+        out = out.replace(anchor1, BACKUP_BLOCK, 1)
+        out = out.replace(anchor2, NEW_BYPASS + anchor2, 1)
+        out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
+    else:
+        if MARK4 not in out:
+            out = out.replace(OLD_BYPASS, NEW_BYPASS, 1)
+            out = out.replace('            _bak["_backup"] = True\n',
+                              '            _bak["_backup"] = True\n            _bak["_winner_url"] = winner.get(_uk)\n', 1)
+        elif "# HD-BACKUP-PATCH-V6 satellite backup" not in out:
+            # v4/v5 bypass -> v6 bypass (exact old text, built from current NEW_BYPASS minus v6 bits)
+            _old_bypass = NEW_BYPASS.replace(" + 0.005\n", " + 0.25\n")
+            _v6bit = _old_bypass[_old_bypass.index("                # HD-BACKUP-PATCH-V6 satellite backup"):_old_bypass.index("                unique.append(e)")]
+            _old_bypass = _old_bypass.replace(_v6bit, "")
+            if _old_bypass in out:
+                out = out.replace(_old_bypass, NEW_BYPASS, 1)
+            else:
+                print("py: v4/v5 bypass text mismatch, abort (no change)")
+                sys.exit(1)
+        if "HD-BACKUP-PATCH-V7 fill winner logo" not in out:
+            if anchor1 not in out:
+                print("py: winner anchor not found, abort (no change)")
+                sys.exit(1)
+            out = out.replace(anchor1, anchor1 + LOGO_BLOCK, 1)
+        if OLD_GROUP_BLOCK in out:
+            out = out.replace(OLD_GROUP_BLOCK, GROUP_BLOCK, 1)
+        elif MARK5 not in out:
+            out = out.replace(anchor2, GROUP_BLOCK + anchor2, 1)
+        else:
+            print("py: v5 group block mismatch, abort (no change)")
+            sys.exit(1)
+    if MARK9 not in out:
+        out = out.replace(anchor2, CCTV_BLOCK + anchor2, 1)
+    out = _add_hw11(_add_post_sort(_add_post(out)))
+    open(PY, "w", encoding="utf-8").write(out)
+    try:
+        py_compile.compile(PY, doraise=True)
+    except Exception as ex:
+        shutil.copy2(PY + ".bak-hd11", PY)
+        print("py: syntax check failed, rolled back:", ex)
+        sys.exit(1)
+    print("py: upgraded to v11 ok")
+
+def patch_cfg():
+    cfg = json.load(open(CFG, encoding="utf-8"))
+    sources = None
+    if isinstance(cfg, dict):
+        for k in ("sources", "source", "playlists", "urls"):
+            if isinstance(cfg.get(k), list):
+                sources = cfg[k]
+                break
+    elif isinstance(cfg, list):
+        sources = cfg
+    if sources is None:
+        print("cfg: sources list not found, keys:", list(cfg)[:20] if isinstance(cfg, dict) else type(cfg))
+        sys.exit(1)
+    def urls_of(s):
+        if isinstance(s, dict):
+            return [str(s[k]) for k in URL_KEYS if s.get(k)]
+        return [str(s)]
+    def fix_entry(entry):
+        # v2 根因修复：样本若用 address/link 等字段存地址，v1 只写 url，
+        # 脚本仍读旧字段拉到旧电信源（118 条）。所有地址字段统一改高清地址。
+        if isinstance(entry, dict):
+            for k in URL_KEYS:
+                if k in entry:
+                    entry[k] = HD_URL
+            entry["url"] = HD_URL
+            if "name" in entry:
+                entry["name"] = "liaoning-telecom-hd"
+            return entry
+        return HD_URL
+    existing = [s for s in sources if any("liaoning-telecom-hd" in u for u in urls_of(s))
+                or (isinstance(s, dict) and s.get("name") == "liaoning-telecom-hd")]
+    if not os.path.exists(CFG + ".bak-hd2"):
+        shutil.copy2(CFG, CFG + ".bak-hd2")
+    if existing:
+        entry = fix_entry(existing[0])
+        sources.remove(existing[0])
+        sources.insert(0, entry)
+        print("cfg: hd source repaired and moved first, total sources:", len(sources))
+    else:
+        sample = sources[0] if sources else {}
+        entry = fix_entry(dict(sample)) if isinstance(sample, dict) else HD_URL
+        sources.insert(0, entry)
+        print("cfg: hd source inserted first, total sources:", len(sources))
+    if isinstance(entry, dict):
+        print("cfg: hd entry keys:", sorted(entry.keys()))
+    json.dump(cfg, open(CFG, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+
+if __name__ == "__main__":
+    patch_py()
+    patch_cfg()
+    print("done")
