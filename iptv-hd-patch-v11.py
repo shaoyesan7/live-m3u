@@ -39,6 +39,17 @@
 # 分组序修复（2026-12-17 09:54 真机：央视/卫视被挤到最后）：块首捕获原分组
 # 首现序，块尾按捕获序稳定 regroup + 全表 _pos 单调重assign，组内顺序不变；
 # 卫视台名归一剥 4K/括号后缀与上海东方卫视等异名，防东方/上海掉组尾。
+# 分组强制序（2026-12-17 10:09 真机：捕获首现序本身央视/卫视垫底、恢复无效）：
+# 显式强制央视第一、卫视第二、辽宁地方第三，其余分组保持相对序排后，
+# 异名央视频道/卫视频道/辽宁频道都认；央视组内序在 HW11 块内重排，
+# CCTV4K真4K 等异名认 4K 档排 17 后，CCTV-4欧洲/美洲紧跟 CCTV-4 国际。
+# 串台修复（2026-12-17 10:08 真机：辽宁卫视 5 线中 3 条是丹东生活/营口公共/
+# 阜新教育）：新增台克隆组内首条模板（辽宁地方首条=辽宁卫视）时只改了已知
+# name/tvg_id 键，模板其余身份字段（如 tvgId/channel_id）残留辽宁卫视，播放器
+# 按 tvg-id 合并成辽宁卫视多线路。修复：新增台身份全字段 scrub（模板身份值
+# 逐字段替换+已知身份键全设）、模板优先锚点台、卫视组辽宁克隆过滤新增台地址、
+# 辽宁卫视4K 在 deduped 无独立条目时（与辽宁卫视同 tvg-id 被去重）硬注入
+# 中兴 4K 线作第一线。标记 HW11-NOCROSS-20261217。
 # v10：央视排序移到 deduped.sort(key=sort_key) 之后物理重排
 # （v9 在 unique 循环内排，被 build_playlist 末尾 sort_key 全表排序覆盖，真机未生效）。
 # （v8 只改 _pos 小数未生效：输出按列表顺序，_pos 不决定顺序）。
@@ -187,7 +198,7 @@ CCTV_BLOCK_V8 = """        # HD-BACKUP-PATCH-V8 sort CCTV group only into standa
                           "文化精品": 34, "央视台球": 35, "书画": 36,
                           "收藏天下": 37, "中学生": 38, "老故事": 39,
                           "女性": 28, "地理": 29}
-                _mk = _re8.match(r"(?i)CCTV(4K|8K)$", _n)
+                _mk = _re8.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n)
                 if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
                 _m = _re8.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
                 if _m:
@@ -243,7 +254,7 @@ CCTV_BLOCK = """        # HD-BACKUP-PATCH-V9 physically reorder CCTV subsequence
                       "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
                       "文化精品": 34, "央视台球": 35, "书画": 36,
                       "收藏天下": 37, "中学生": 38, "老故事": 39}
-            _mk = _re9.match(r"(?i)CCTV(4K|8K)$", _n)
+            _mk = _re9.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n)
             if _mk: return 20 if _mk.group(1).upper() == "4K" else 21
             _m = _re9.match(r"(?i)CCTV(\\d+)(\\+)?(.*)$", _n)
             if _m:
@@ -374,10 +385,15 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         def _is11(_x, _target):
             return any(isinstance(_x.get(_k), str) and _norm11(_x[_k].strip().lstrip("\\u2618\\ufe0f\\U0001f4fa\\u2b50\\U0001f525\\u2728 ").strip()) == _norm11(_target)
                        for _k in _nkeys11)
+        # HW11-NOCROSS-20261217 新增台地址集合（克隆/合并时绝不挂到别的台名下）
+        _new_urls11 = {_u for (_n, _g, _k, _a, _u) in _HW11_ITEMS if _k == "new"}
         _ln4k = [_x for _x in deduped if _is11(_x, "辽宁卫视4K")]
-        _ln = [_x for _x in deduped if _is11(_x, "辽宁卫视") and not _is11(_x, "辽宁卫视4K")]
-        if _ln4k and _ln:
-            _u4k = _url11(_ln4k[0])
+        _ln = [_x for _x in deduped if _is11(_x, "辽宁卫视") and not _is11(_x, "辽宁卫视4K")
+               and _url11(_x) not in _new_urls11]
+        if _ln:
+            # deduped 里辽宁卫视4K 与辽宁卫视同 tvg-id 被去重、常无独立条目，
+            # 找不到时用辽宁电信高清源确切中兴 4K 地址硬注入作第一线（无回看）
+            _u4k = _url11(_ln4k[0]) if _ln4k else "http://10.255.129.26:6060/ZTE_EPG16/2/9360?virtualDomain=ZTE_EPG16.live_hls.zte.com"
             if _u4k and not any(_url11(_x) == _u4k for _x in _ln):
                 _e = dict(_ln[0])
                 for _k in _ukeys11:
@@ -385,14 +401,11 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
                         _e[_k] = _u4k
                 if not any(_k in _e for _k in _ukeys11):
                     _e["url"] = _u4k
-                for _k in ("catchup", "catchup_source", "catchup-source"):
-                    if _ln4k[0].get(_k):
-                        _e[_k] = _ln4k[0][_k]
-                    else:
-                        _e.pop(_k, None)
+                for _k in ("catchup", "catchup_source", "catchup-source", "catchupSource"):
+                    _e.pop(_k, None)  # 辽宁卫视4K 线无回看，第二线电信高清带回看
                 _e["_backup"] = False
                 if "_telecom" in _e:
-                    _e["_telecom"] = bool(_ln4k[0].get("_telecom"))
+                    _e["_telecom"] = bool(_ln4k[0].get("_telecom")) if _ln4k else False
                 for _x in _ln:
                     _x["_backup"] = True
                 _e["_pos"] = _ln[0].get("_pos", 0) - 0.001
@@ -440,22 +453,35 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
             if _kind == "upgrade" and _same and "PLTV" in _url11(_same[0]) and not _name.endswith("4K"):
                 continue  # 第一线已是电信线，不重复加
             _tmpl = None
-            if _kind == "upgrade" and _same:
-                _tmpl = _same[0]
+            if _same:
+                _tmpl = _same[0]  # 新增台也优先克隆锚点台，不克隆组内首条
             else:
                 _tmpl = next((_x for _x in deduped if _grp11(_x) == _grp), None)
             if _tmpl is None:
                 continue
             _e = dict(_tmpl)
-            if _kind == "new":
-                for _k in _nkeys11:
+            if _kind == "new" or (_kind == "upgrade" and not _same):
+                # 升级台在 deduped 缺失时同样 scrub 身份，绝不挂组首条台名
+                _idname11 = _name if _kind == "new" else (_anchor or _name)
+                # HW11-NOCROSS-20261217 身份全字段 scrub：模板所有等于其台名/
+                # tvg-id 的字符串字段（tvgId/channel_id/epg_id 等未知键一并）
+                # 全部换成新台名，播放器按任一身份字段合并都不会串台
+                _ident11 = {_nm11(_tmpl)}
+                for _k in ("tvg_id", "tvg-id", "tvgId", "channel_id", "epg_id", "id"):
+                    if isinstance(_tmpl.get(_k), str) and _tmpl[_k].strip():
+                        _ident11.add(_tmpl[_k].strip())
+                _skip11 = set(_gkeys11) | set(_ukeys11) | set(_lkeys11) | {
+                    "catchup", "catchup_source", "catchup-source", "catchupSource",
+                    "_pos", "_backup", "_telecom", "_winner_url", "matched"}
+                for _k, _v in list(_e.items()):
+                    if _k not in _skip11 and isinstance(_v, str) and _v.strip() in _ident11:
+                        _e[_k] = _idname11
+                for _k in _nkeys11 + ("tvg_id", "tvg-id", "tvgId", "tvgName",
+                                      "channel_id", "channelId", "epg_id", "epgId"):
                     if _k in _e:
-                        _e[_k] = _name
-                if not any(_k in _e for _k in _nkeys11):
-                    _e["name"] = _name
-                for _k in ("tvg_id", "tvg-id"):
-                    if _k in _e:
-                        _e[_k] = _name
+                        _e[_k] = _idname11
+                _e["name"] = _idname11
+                _e["tvg_id"] = _idname11
                 _logo = _HW11_LOGOS.get(_name) or (
                     "https://live.fanmingming.cn/tv/" + _up11.quote(
                         _re11.sub(r"4K$", "", _name)) + ".png")
@@ -516,7 +542,8 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         # 辽宁卫视全部线路（4K 第一、电信高清第二、旧线备用，回看参数照搬），
         # 只改分组为卫视组，地方组第一的辽宁卫视保留不动，两处都有；
         # 幂等靠卫视组内已有辽宁卫视条目判断，不因地址已存在而跳过。
-        _ln_local11 = [_x for _x in deduped if _is11(_x, "辽宁卫视") and _grp11(_x) == "辽宁地方"]
+        _ln_local11 = [_x for _x in deduped if _is11(_x, "辽宁卫视") and _grp11(_x) == "辽宁地方"
+                       and _url11(_x) not in _new_urls11]
         _ln_sat11 = [_x for _x in deduped if _is11(_x, "辽宁卫视") and _grp11(_x) == "卫视"]
         if _ln_local11 and not _ln_sat11:
             _sat_tmpl11 = next((_x for _x in deduped if _grp11(_x) == "卫视"), None)
@@ -590,6 +617,74 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
             if all(isinstance(_x.get("_pos"), (int, float)) for _x in _sat11):
                 for _x, _p in zip(_sat11, sorted(_x["_pos"] for _x in _sat11)):
                     _x["_pos"] = _p
+        # HW11-NOCROSS-20261217 终检：新增台地址绝不挂在别的台名下，
+        # 新增台条目身份字段强制等于本台名
+        _new_name_by_url11 = {_u: _n for (_n, _g, _k, _a, _u) in _HW11_ITEMS if _k == "new"}
+        for _x in deduped:
+            _nn11 = _new_name_by_url11.get(_url11(_x))
+            if _nn11:
+                for _k in _nkeys11 + ("tvg_id", "tvg-id", "tvgId", "tvgName",
+                                      "channel_id", "channelId", "epg_id", "epgId"):
+                    if _k in _x:
+                        _x[_k] = _nn11
+                _x["name"] = _nn11
+                _x["tvg_id"] = _nn11
+        # 央视组内序重排（异名 CCTV4K真4K=CCTV4K 档排 17 后；
+        # CCTV-4欧洲/美洲紧跟 CCTV-4 国际；备用线紧跟本台）
+        def _cctv_rank11(_x):
+            _best = 40
+            for _k in _nkeys11 + ("tvg_id", "tvg-id", "tvgId"):
+                _v = _x.get(_k)
+                if not (isinstance(_v, str) and _v.strip()):
+                    continue
+                _n = _re11.sub(r"[\s\-_]+", "", _v.strip())
+                _n = _re11.sub(r"(高清|标清|HD|hd)$", "", _n)
+                _named = {"风云足球": 22, "风云音乐": 23, "风云剧场": 24,
+                          "第一剧场": 25, "怀旧剧场": 26, "兵器科技": 27,
+                          "女性时尚": 28, "世界地理": 29, "卫生健康": 30,
+                          "发现之旅": 31, "电视指南": 32, "高尔夫网球": 33,
+                          "文化精品": 34, "央视台球": 35, "书画": 36,
+                          "收藏天下": 37, "中学生": 38, "老故事": 39,
+                          "睛彩竞技": 39.1, "睛彩青少": 39.2, "睛彩篮球": 39.3,
+                          "国学频道": 39.4, "证券服务": 39.5, "百姓健康": 39.6}
+                if _n.upper().startswith("CCTV16"):
+                    _r = 18
+                elif _re11.match(r"(?i)CCTV(4K|8K)(真4K|真8K|超高清)?$", _n):
+                    _r = 20 if "4K" in _n.upper() else 21
+                else:
+                    _m = _re11.match(r"(?i)CCTV(\d+)(\+)?(.*)$", _n)
+                    if _m:
+                        _num, _plus, _suf = _m.group(1), bool(_m.group(2)), _m.group(3)
+                        if _num == "4":
+                            _r = 4 if "欧洲" in _suf else 5 if "美洲" in _suf else 3
+                        elif _num == "5" and _plus:
+                            _r = 7
+                        else:
+                            _r = {"1": 0, "2": 1, "3": 2, "5": 6, "6": 8, "7": 9,
+                                  "8": 10, "9": 11, "10": 12, "11": 13, "12": 14,
+                                  "13": 15, "14": 16, "15": 17, "16": 18,
+                                  "17": 19}.get(_num, 40)
+                    else:
+                        _tail = _re11.sub(r"^央视", "", _re11.sub(r"(?i)^CCTV", "", _n))
+                        _r = next((_v2 for _k2, _v2 in _named.items()
+                                   if _tail == _k2 or _tail.startswith(_k2)), 40)
+                        if _tail.upper().startswith("CGTN"):
+                            _r = 39.7
+                        if _tail.upper() == "CETV4":
+                            _r = 39.8
+                _best = min(_best, _r)
+            return _best
+        _cslots11 = [_i for _i, _x in enumerate(deduped) if _grp11(_x) == "央视"]
+        if _cslots11:
+            _cents11 = [deduped[_i] for _i in _cslots11]
+            _cfirst11 = {}
+            for _j, _x in enumerate(_cents11):
+                _cfirst11.setdefault(_norm11(_nm11(_x)), _j)
+            _cord11 = sorted(range(len(_cents11)),
+                             key=lambda _j: (_cctv_rank11(_cents11[_j]),
+                                             _cfirst11.get(_norm11(_nm11(_cents11[_j])), _j), _j))
+            for _i, _j in zip(_cslots11, _cord11):
+                deduped[_i] = _cents11[_j]
         # HW11-GRPORDER-20261217 分组序修复：按块首捕获的原分组首现序稳定
         # regroup（未知分组保持相对首现序排在已知分组之后，不丢弃），组内
         # 当前顺序一概不变；再把全表 _pos 按最终物理序单调重assign（用原
@@ -597,8 +692,14 @@ HW11_BLOCK = """    # HD-BACKUP-PATCH-V11 inject Liaoning Telecom Huawei candida
         # min/max _pos 排，分组序都与部署前原样一致。根因：卫视重排把
         # 辽宁卫视克隆条目带入的辽宁地方 _pos 混进卫视 _pos 池、注入条目
         # 锚点 _pos 污染央视/卫视 _pos 分布，盒子按 _pos 排分组时两组垫底。
-        _grank11 = {_g: _i for _i, _g in enumerate(_grp_order11)}
-        _next11 = len(_grp_order11)
+        # 显式强制分组序：央视第一、卫视第二、辽宁地方第三（异名已由
+        # _grp11 归一：央视频道→央视、卫视频道→卫视、辽宁频道→辽宁地方），
+        # 其余分组按捕获首现序相对排后
+        _force11 = {"央视": 0, "卫视": 1, "辽宁地方": 2}
+        _grank11 = {_g: _force11.get(_g, 3 + _i) for _i, _g in enumerate(_grp_order11)}
+        for _g, _r in _force11.items():
+            _grank11.setdefault(_g, _r)
+        _next11 = 3 + len(_grp_order11)
         for _x in deduped:
             _g = _grp11(_x)
             if _g not in _grank11:
@@ -621,8 +722,8 @@ def _add_hw11(out):
     block = HW11_BLOCK.replace("_HW11_DEAD", repr(HW11_DEAD_URL)).replace("_HW11_ITEMS", repr(items))
     lines = out.splitlines(True)
     if MARK11 in out:
-        if "HW11-GRPORDER-20261217" in out:
-            print("py: v11 grporder block already present, skip")
+        if "HW11-NOCROSS-20261217" in out:
+            print("py: v11 nocross block already present, skip")
             return out
         for i, ln in enumerate(lines):
             if MARK11 in ln and "inject" in ln:
@@ -635,7 +736,7 @@ def _add_hw11(out):
                         blk = "".join((indent + l[4:]) if l.startswith("    ") else l
                                       for l in block.splitlines(True))
                         lines[i:end] = [blk]
-                        print("py: v11 block replaced with grporder version")
+                        print("py: v11 block replaced with nocross version")
                         return "".join(lines)
                 print("py: v11 old block end not found, abort (no change)")
                 sys.exit(1)
@@ -763,17 +864,17 @@ def patch_py():
     if MARK11 in src:
         out = _add_hw11(src)
         if out == src:
-            print("py: v11 grporder version already patched, skip")
+            print("py: v11 nocross version already patched, skip")
             return
-        shutil.copy2(PY, PY + ".bak-hd11grp")
+        shutil.copy2(PY, PY + ".bak-hd11cross")
         open(PY, "w", encoding="utf-8").write(out)
         try:
             py_compile.compile(PY, doraise=True)
         except Exception as ex:
-            shutil.copy2(PY + ".bak-hd11grp", PY)
+            shutil.copy2(PY + ".bak-hd11cross", PY)
             print("py: syntax check failed, rolled back:", ex)
             sys.exit(1)
-        print("py: upgraded to v11 grporder version ok")
+        print("py: upgraded to v11 nocross version ok")
         return
     if MARK10 in src:
         shutil.copy2(PY, PY + ".bak-hd11")
